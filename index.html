@@ -1,147 +1,128 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Mini visionOS — Spatial Web Hand Tracking</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>HTML VR - Sensor + Hand Tracking</title>
   <style>
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      height: 100dvh;
+      width: 100%; height: 100%;
       overflow: hidden;
-      background: #060b18;
-      color: #f1f5f9;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #090d16;
+      color: #e6edf3;
+      font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       touch-action: none;
       user-select: none;
     }
-    #cam-bg {
+    #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    /* Video chạy ngầm để AI đọc khung hình, chỉ bật pip nhỏ khi muốn soi cam */
+    #video {
       position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
+      top: 10px; right: 10px;
+      width: 112px; height: 84px;
       object-fit: cover;
-      z-index: 0;
-      opacity: 0;
-      transition: opacity 0.25s ease;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.22);
+      background: #000;
+      opacity: 0.85;
+      z-index: 8;
       pointer-events: none;
     }
-    #cam-bg.visible { opacity: 1; }
-    #cam-bg.mirrored { transform: scaleX(-1); }
-    #three-container {
+    #video.hidden { opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+    .mirror { transform: scaleX(-1); }
+    #hud {
       position: fixed;
-      inset: 0;
-      z-index: 1;
-      overflow: hidden;
-    }
-    .glass {
-      background: rgba(11, 17, 34, 0.78);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid rgba(148, 163, 184, 0.22);
-    }
-    #stereo-divider {
-      position: fixed;
-      top: 0; bottom: 0; left: 50%;
-      transform: translateX(-50%);
-      width: 2px;
-      background: rgba(2, 6, 23, 0.92);
+      top: 10px; left: 10px;
       z-index: 10;
+      background: rgba(9, 13, 22, 0.72);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 10px;
+      padding: 8px 10px;
+      min-width: 195px;
+      backdrop-filter: blur(6px);
       pointer-events: none;
     }
-    #toast {
+    #hud .row { display: flex; justify-content: space-between; gap: 10px; }
+    .val { color: #58a6ff; font-weight: 600; }
+    .ok { color: #3fb950; font-weight: 600; }
+    .warn { color: #d29922; font-weight: 600; }
+    .err { color: #f85149; font-weight: 600; }
+    #controls {
       position: fixed;
-      top: 18px;
-      left: 50%;
+      bottom: 12px; left: 50%;
       transform: translateX(-50%);
-      z-index: 30;
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.2s ease;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      padding: 0 10px;
     }
-    /* Minimal single corner recenter pill (so if you spin 180° away from 3D UI, 1 tap brings it back) */
-    #btn-recenter-corner {
+    button {
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(22, 27, 34, 0.86);
+      color: #e6edf3;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:active { transform: scale(0.97); }
+    button.primary { background: #238636; border-color: #2ea043; font-weight: 600; }
+    button.active { border-color: #58a6ff; color: #58a6ff; }
+    #hint {
       position: fixed;
-      bottom: 14px;
-      right: 14px;
-      z-index: 20;
-      opacity: 0.55;
-      transition: opacity 0.15s ease, transform 0.15s ease;
-    }
-    #btn-recenter-corner:hover, #btn-recenter-corner:active {
-      opacity: 1;
-      transform: scale(1.06);
+      bottom: 58px; left: 50%;
+      transform: translateX(-50%);
+      z-index: 9;
+      color: rgba(230,237,243,0.68);
+      font-size: 11px;
+      text-align: center;
+      pointer-events: none;
+      white-space: nowrap;
     }
   </style>
 </head>
 <body>
-  <!-- Camera Background (AR Passthrough) -->
-  <video id="cam-bg" autoplay playsinline muted class="mirrored"></video>
-  <!-- Hidden offscreen video source for MediaPipe so 1 video stream feeds both -->
-  <video id="track-video" autoplay playsinline muted class="hidden"></video>
+  <canvas id="gl"></canvas>
+  <video id="video" playsinline muted autoplay></video>
 
-  <!-- Fullscreen 3D Spatial OS Canvas -->
-  <div id="three-container"></div>
-
-  <!-- Stereo 2-Eye Divider -->
-  <div id="stereo-divider" class="hidden"></div>
-
-  <!-- Minimal Corner Recenter Button (ONLY 2D control left on screen) -->
-  <button id="btn-settings-corner" class="hidden glass rounded-full w-10 h-10 flex items-center justify-center text-slate-200 shadow-lg" style="position:fixed;right:64px;bottom:14px;z-index:25;border:1px solid rgba(148,163,184,0.35);font-size:17px;" title="Mở Cài đặt (Độ nét, Camera, AI)">⚙</button>
-  <button id="btn-recenter-corner" class="hidden glass rounded-full w-10 h-10 flex items-center justify-center text-sky-300 shadow-lg" title="Đưa Dock 3D về trước mặt (Phím R)">
-    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-      <circle cx="12" cy="12" r="3" />
-      <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-    </svg>
-  </button>
-
-  <!-- Subtle Floating Feedback Toast -->
-  <div id="toast">
-    <div class="glass rounded-full px-4 py-1.5 text-xs font-medium text-sky-200 shadow-xl border border-sky-400/30 whitespace-nowrap"></div>
+  <div id="hud">
+    <div class="row"><span>Thiết bị</span><span id="device" class="val">-</span></div>
+    <div class="row"><span>Cảm biến</span><span id="sensor" class="val">-</span></div>
+    <div class="row"><span>Trạng thái</span><span id="status" class="val">Chưa chạy</span></div>
+    <div class="row"><span>AI</span><span id="delegate" class="val">-</span></div>
+    <div class="row"><span>FPS / AI</span><span id="fps" class="val">0 / 0</span></div>
+    <div class="row"><span>Cam</span><span id="camInfo" class="val">-</span></div>
+    <div class="row"><span>Cử chỉ</span><span id="gesture" class="val">-</span></div>
   </div>
 
-  <!-- Initial Start Overlay (disappears completely once entered — pure 3D OS afterwards) -->
-  <div id="intro-overlay" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
-    <div class="glass rounded-3xl max-w-md w-full p-6 shadow-2xl text-center border border-sky-400/20">
-      <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-sky-500/30 to-indigo-500/30 border border-sky-400/40 flex items-center justify-center">
-        <svg class="w-7 h-7 text-sky-300" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
-          <path stroke-linecap="round" stroke-linejoin="round" d="M12 12l8-4.5M12 12v9M12 12L4 7.5" />
-        </svg>
-      </div>
-      <h1 class="text-xl font-bold text-white tracking-tight">Mini visionOS</h1>
-      <p class="mt-2 text-sm text-slate-300 leading-relaxed">
-        Toàn bộ <span class="text-sky-300 font-medium">Dock taskbar</span> &amp; <span class="text-indigo-300 font-medium">cửa sổ ứng dụng</span> đều nằm thẳng trong <span class="text-emerald-400 font-semibold">không gian 3D</span> (không dính trên màn hình 2D). Chụm tay hoặc chạm chuột để bấm và kéo thanh dưới mỗi cửa sổ.
-      </p>
-      <div id="error-box" class="hidden mt-3 text-xs text-rose-300 bg-rose-950/60 border border-rose-500/30 rounded-xl p-2.5 text-left"></div>
-      <div class="mt-5 flex flex-col sm:flex-row gap-2.5">
-        <button id="btn-start-cam" class="flex-1 py-3 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.98] text-slate-950 font-semibold text-sm transition shadow-lg shadow-sky-500/25">
-          Vào bằng Camera &amp; Tay
-        </button>
-        <button id="btn-start-demo" class="py-3 px-4 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-600/50 text-slate-200 font-medium text-sm transition">
-          Vào bằng Chuột / Chạm
-        </button>
-      </div>
-      <p class="mt-3 text-[11px] text-slate-500">
-        Trên máy tính: kéo nền để xoay 360°, <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">WASD</kbd> đi lại, <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">R</kbd> đưa Dock về trước mặt.
-      </p>
-    </div>
+  <div id="hint"></div>
+
+  <div id="controls">
+    <button id="btnStart" class="primary">Bắt đầu VR</button>
+    <button id="btnFacing">Cam: Sau</button>
+    <button id="btnCenter">Reset hướng</button>
+    <button id="btnHands">Tay: 1</button>
+    <button id="btnPip" class="active">Ẩn/Hiện cam</button>
   </div>
 
-  <script>
-    // =========================================================================
-    // Mini visionOS — Pure 3D Spatial OS with Hand Tracking
-    // =========================================================================
-    const HAND_CONNECTIONS = [
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js";
+    import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.mjs";
+
+    // --- 1. Tự nhận diện điện thoại hay PC ---
+    const isMobile =
+      (navigator.userAgentData && navigator.userAgentData.mobile) ||
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      window.matchMedia("(pointer: coarse)").matches;
+
+    const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm";
+    const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task";
+
+    const BONES = [
       [0,1],[1,2],[2,3],[3,4],
       [0,5],[5,6],[6,7],[7,8],
       [0,9],[9,10],[10,11],[11,12],
@@ -150,2093 +131,439 @@
       [5,9],[9,13],[13,17]
     ];
 
-    const NOTES = [
-      'Chào mừng đến Mini visionOS!\n• Chụm ngón cái + trỏ để bấm nút 3D\n• Nắm thanh ngang dưới cửa sổ để kéo\n• Xoay đầu 360° — giao diện nằm yên trong phòng',
-      'Mẹo tăng FPS (40–60 FPS):\n• Giữ 1 tay & độ phân giải AI 256p\n• Trên laptop nhớ bật dGPU trong Windows\n• Chế độ 2 mắt hợp khi bỏ đt vào kính VR',
-      'Ý tưởng nâng cấp tiếp:\n• Màn hình YouTube Embed nổi 3D\n• Đàn Piano / Launchpad Spatial Audio\n• Nạp mô hình 3D .glb soi mọi góc'
-    ];
-
-    try {
-      const savedNotes = JSON.parse(localStorage.getItem('handvr_notes_v1') || 'null');
-      if (Array.isArray(savedNotes) && savedNotes.length > 0) {
-        NOTES.splice(0, NOTES.length, ...savedNotes);
-      }
-    } catch (_) {}
-    function saveNotes() {
-      try { localStorage.setItem('handvr_notes_v1', JSON.stringify(NOTES)); } catch (_) {}
-    }
+    const $ = (id) => document.getElementById(id);
+    const video = $("video");
+    const ui = {
+      device: $("device"),
+      sensor: $("sensor"),
+      status: $("status"),
+      delegate: $("delegate"),
+      fps: $("fps"),
+      camInfo: $("camInfo"),
+      gesture: $("gesture"),
+      hint: $("hint"),
+      btnStart: $("btnStart"),
+      btnFacing: $("btnFacing"),
+      btnCenter: $("btnCenter"),
+      btnHands: $("btnHands"),
+      btnPip: $("btnPip")
+    };
 
     const state = {
-      showSkeleton: true,
-      arMode: false,
-      mirror: true,
-      facingMode: 'user',
-      isMobile: false,
-      stereoMode: false,
-      gyroEnabled: false,
-      maxHands: 1,
-      aiWidth: 256,
-      aiDelegate: '--',
-      camRunning: false,
-      modelReady: false,
-      yaw: 0,
-      pitch: 0,
-      fps: 0,
-      aiMs: 0,
-      handsCount: 0,
-      activeDepthM: null,
-      activeApp: 'home', // 'home' | 'clock' | 'draw' | 'notes' | 'music'
-      noteIdx: 0,
-      musicPlaying: false,
-      drawMode: false,
-      drawColor: '#38bdf8',
-      drawSizeIdx: 1,
-      sharpness: 1.0,
-      showGrid: true,
-      strokeCount: 0,
+      running: false,
+      facingMode: isMobile ? "environment" : "user",
+      numHands: 1,
+      showPip: true,
       lastVideoTime: -1,
-      gestureCooldown: 0
+      stream: null,
+      landmarker: null,
+      rawHands: [],
+      smoothHands: [],
+      renderCount: 0,
+      aiCount: 0,
+      lastStatTime: performance.now(),
+      // Orientation (Mobile)
+      gyroActive: false,
+      devOrient: { alpha: 0, beta: 0, gamma: 0 },
+      screenAngle: 0,
+      yawOffset: 0,
+      // Mouse Look (PC)
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      pcYaw: 0,
+      pcPitch: 0
     };
 
-    const el = {
-      camBg: document.getElementById('cam-bg'),
-      trackVideo: document.getElementById('track-video'),
-      threeContainer: document.getElementById('three-container'),
-      introOverlay: document.getElementById('intro-overlay'),
-      errorBox: document.getElementById('error-box'),
-      toast: document.getElementById('toast'),
-      btnStartCam: document.getElementById('btn-start-cam'),
-      btnStartDemo: document.getElementById('btn-start-demo'),
-      btnRecenterCorner: document.getElementById('btn-recenter-corner'),
-      btnSettingsCorner: document.getElementById('btn-settings-corner'),
-      stereoDivider: document.getElementById('stereo-divider')
-    };
+    ui.device.textContent = isMobile ? "Điện thoại" : "PC";
+    ui.sensor.textContent = isMobile ? "Chờ Gyro" : "Chuột kéo";
+    ui.hint.textContent = isMobile
+      ? "Xoay điện thoại để nhìn quanh · Nút Reset hướng để căn giữa"
+      : "Kéo chuột để xoay góc nhìn VR · Đưa tay trước webcam";
+    updateFacingUI();
 
-    let toastTimer = null;
-    function showToast(msg, ms = 1800) {
-      el.toast.firstElementChild.textContent = msg;
-      el.toast.style.opacity = '1';
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { el.toast.style.opacity = '0'; }, ms);
+    function setStatus(text, cls = "val") {
+      ui.status.textContent = text;
+      ui.status.className = cls;
     }
 
-    // =========================================================================
-    // Web Audio UI Click + Ambient Space Synth
-    // =========================================================================
-    let audioCtx = null;
-    let ambientNodes = null;
-    function ensureAudio() {
-      if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      }
-      if (audioCtx && audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {});
-      }
-    }
-    function playClick(freq = 640, dur = 0.055) {
-      try {
-        ensureAudio();
-        if (!audioCtx) return;
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-        gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + dur);
-      } catch (e) {}
-    }
-    function toggleAmbientMusic() {
-      ensureAudio();
-      if (!audioCtx) return;
-      if (state.musicPlaying && ambientNodes) {
-        ambientNodes.gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
-        setTimeout(() => {
-          try { ambientNodes.oscs.forEach(o => o.stop()); } catch (e) {}
-          ambientNodes = null;
-        }, 380);
-        state.musicPlaying = false;
-        showToast('Đã tạm dừng nhạc không gian');
-      } else {
-        const master = audioCtx.createGain();
-        master.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-        master.gain.exponentialRampToValueAtTime(0.045, audioCtx.currentTime + 0.8);
-        const filter = audioCtx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.value = 520;
-        filter.connect(master);
-        master.connect(audioCtx.destination);
-        const freqs = [130.81, 196.0, 246.94, 329.63]; // Warm Cmaj7 pad
-        const oscs = freqs.map((f, i) => {
-          const o = audioCtx.createOscillator();
-          o.type = i % 2 === 0 ? 'sine' : 'triangle';
-          o.frequency.value = f;
-          o.connect(filter);
-          o.start();
-          return o;
-        });
-        ambientNodes = { oscs, gain: master };
-        state.musicPlaying = true;
-        showToast('Đang phát nhạc Ambient không gian');
-      }
-      redrawWindow();
+    function updateFacingUI() {
+      const isRear = state.facingMode === "environment";
+      ui.btnFacing.textContent = isRear ? "Cam: Sau" : "Cam: Trước";
+      // Chỉ lật gương khi dùng camera trước (selfie / webcam PC)
+      video.classList.toggle("mirror", !isRear);
     }
 
-    // =========================================================================
-    // Three.js Scene & Spatial Environment (NO old test clutter objects!)
-    // =========================================================================
-    let scene, camera, stereoCam, renderer, gridHelper, particles;
-    let envSolidObjects = [];
-    const handRigs = [];
-    const spatialHitTargets = []; // All interactive 3D UI meshes (dock buttons, window buttons, grab bars)
-    const UP = new THREE.Vector3(0, 1, 0);
-    const tmpV1 = new THREE.Vector3();
-    const tmpV2 = new THREE.Vector3();
-    const tmpDir = new THREE.Vector3();
-    const tmpQuat = new THREE.Quaternion();
-    const camLocalPt = new THREE.Vector3();
+    // --- 2. Dựng môi trường VR Three.js tối giản ---
+    const renderer = new THREE.WebGLRenderer({ canvas: $("gl"), antialias: !isMobile, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
 
-    // 3D UI Groups
-    let dockGroup, dockCanvas, dockCtx, dockTex, dockHoverId = null;
-    let winGroup, winCanvas, winCtx, winTex, winHoverId = null;
-    let kbGroup, kbCanvas, kbCtx, kbTex, kbMesh, kbBar, kbBarHit, kbHoverId = null;
-    let kbOpen = false, kbShift = false, kbFlashKey = null, kbFlashUntil = 0;
-    let kbSession = { label: 'Ghi chú', value: '', onChange: null, onDone: null };
-    const kbKeys = [];
-    const KB_W = 1024, KB_H = 420;
-    let depthOrb = null, depthOrbShadow = null, depthOrbStem = null;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1020);
+    scene.fog = new THREE.Fog(0x0b1020, 8, 28);
 
-    const UI_SCALE = 1.0;
-    const DOCK_W = 1024, DOCK_H = 192;
-    const WIN_W = 1024, WIN_H = 640;
-    const arDepthRings = [];
+    const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 60);
+    camera.position.set(0, 1.6, 0);
+    scene.add(camera);
 
-    // Dock button definitions (in normalized canvas coordinates)
-    const DOCK_BUTTONS = [
-      { id: 'cam',    label: 'CAM',     color: '#38bdf8' },
-      { id: 'skel',   label: 'XƯƠNG',   color: '#34d399' },
-      { id: 'mode',   label: 'VR / AR', color: '#818cf8' },
-      { id: 'gyro',   label: '360°',    color: '#22d3ee' },
-      { id: 'flip',   label: 'ĐỔI CAM', color: '#fbbf24' },
-      { id: 'stereo', label: '2 MẮT',   color: '#e879f9' }
+    // Ánh sáng nhẹ
+    scene.add(new THREE.HemisphereLight(0xaecbfa, 0x1e293b, 1.0));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(4, 8, 4);
+    scene.add(dirLight);
+
+    // Sàn lưới & các mốc không gian 360° để test cảm biến xoay
+    const grid = new THREE.GridHelper(32, 32, 0x3b82f6, 0x1e293b);
+    scene.add(grid);
+
+    const markers = [
+      { pos: [0, 1.5, -4], color: 0x3fb950 },  // Trước
+      { pos: [4, 1.5, 0],  color: 0xf78166 },  // Phải
+      { pos: [0, 1.5, 4],  color: 0xd29922 },  // Sau
+      { pos: [-4, 1.5, 0], color: 0x58a6ff }   // Trái
     ];
+    const targetCubeMat = new THREE.MeshStandardMaterial({ color: 0x3fb950, roughness: 0.35 });
+    const targetCube = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.65), targetCubeMat);
+    targetCube.position.set(...markers[0].pos);
+    scene.add(targetCube);
 
-    // Window button hitboxes updated on redraw
-    let winButtons = [];
-
-    function roundRect(ctx, x, y, w, h, r) {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.arcTo(x + w, y, x + w, y + h, r);
-      ctx.arcTo(x + w, y + h, x, y + h, r);
-      ctx.arcTo(x, y + h, x, y, r);
-      ctx.arcTo(x, y, x + w, y, r);
-      ctx.closePath();
-    }
-
-    function initThree() {
-      scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x091124);
-      scene.fog = new THREE.FogExp2(0x0b152c, 0.042);
-
-      camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.08, 45);
-      camera.position.set(0, 0.15, 0);
-      camera.rotation.order = 'YXZ';
-
-      stereoCam = new THREE.StereoCamera();
-      stereoCam.eyeSep = 0.064;
-
-      renderer = new THREE.WebGLRenderer({
-        antialias: !state.isMobile,
-        alpha: true,
-        powerPreference: 'high-performance'
-      });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, state.sharpness));
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      el.threeContainer.appendChild(renderer.domElement);
-
-      // Lighting
-      scene.add(new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 1.15));
-      const dir = new THREE.DirectionalLight(0x38bdf8, 0.9);
-      dir.position.set(3, 5, 4);
-      scene.add(dir);
-
-      // === Kept Spatial Environment ===
-      const skyGeo = new THREE.SphereGeometry(28, 24, 16);
-      const skyMat = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          topColor: { value: new THREE.Color(0x050a16) },
-          midColor: { value: new THREE.Color(0x132747) },
-          botColor: { value: new THREE.Color(0x091224) }
-        },
-        vertexShader: `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 topColor;
-          uniform vec3 midColor;
-          uniform vec3 botColor;
-          varying vec3 vWorldPos;
-          void main() {
-            float h = normalize(vWorldPos).y;
-            vec3 col = h > 0.0
-              ? mix(midColor, topColor, pow(h, 0.65))
-              : mix(midColor, botColor, clamp(-h * 2.5, 0.0, 1.0));
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `
-      });
-      const skyDome = new THREE.Mesh(skyGeo, skyMat);
-      skyDome.name = 'vr-sky';
-      scene.add(skyDome);
-
-      const deck = new THREE.Mesh(
-        new THREE.CircleGeometry(9.5, 48),
-        new THREE.MeshStandardMaterial({ color: 0x0f192d, roughness: 0.78, metalness: 0.15, transparent: true, opacity: 0.96 })
+    for (let i = 1; i < markers.length; i++) {
+      const m = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.42),
+        new THREE.MeshStandardMaterial({ color: markers[i].color, roughness: 0.4 })
       );
-      deck.rotation.x = -Math.PI / 2;
-      deck.position.y = -1.65;
-      deck.name = 'vr-floor';
-      scene.add(deck);
-
-      // Subtle translucent VR depth grid (KEPT in AR mode for depth perception!)
-      gridHelper = new THREE.GridHelper(18, 22, 0x38bdf8, 0x1e2f4f);
-      gridHelper.position.y = -1.64;
-      gridHelper.material.opacity = 0.28;
-      gridHelper.material.transparent = true;
-      scene.add(gridHelper);
-
-      [3.8, 7.2, 9.45].forEach((r, idx) => {
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(r, r + (idx === 2 ? 0.08 : 0.03), 64),
-          new THREE.MeshBasicMaterial({
-            color: idx === 2 ? 0x38bdf8 : 0x64748b,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: idx === 2 ? 0.45 : 0.2
-          })
-        );
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.y = -1.635;
-        scene.add(ring);
-        arDepthRings.push(ring);
-      });
-
-      const arch = new THREE.Mesh(
-        new THREE.TorusGeometry(6.8, 0.07, 8, 48, Math.PI),
-        new THREE.MeshStandardMaterial({ color: 0x334b72, roughness: 0.4, metalness: 0.6 })
-      );
-      arch.position.set(0, -1.65, -7.2);
-      arch.name = 'vr-arch';
-      scene.add(arch);
-
-      const colGeo = new THREE.CylinderGeometry(0.11, 0.14, 4.4, 8);
-      const colMat = new THREE.MeshStandardMaterial({ color: 0x203252, roughness: 0.5, metalness: 0.4 });
-      [[-6.6, 0.55, -5.2], [6.6, 0.55, -5.2], [-7.8, 0.55, 2.5], [7.8, 0.55, 2.5], [0, 0.55, 8.2]].forEach(([x, y, z]) => {
-        const c = new THREE.Mesh(colGeo, colMat);
-        c.position.set(x, y, z);
-        scene.add(c);
-        const cap = new THREE.Mesh(
-          new THREE.BoxGeometry(0.28, 0.06, 0.28),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 })
-        );
-        cap.position.set(x, y + 2.24, z);
-        scene.add(cap);
-      });
-
-      // Only hide opaque sky & solid floor disc in AR; keep depth grid & rings!
-      envSolidObjects = scene.children.filter(o => o.name === 'vr-sky' || o.name === 'vr-floor' || o.name === 'vr-arch');
-
-      // Ambient dust particles
-      const pCount = 90;
-      const pGeo = new THREE.BufferGeometry();
-      const pPos = new Float32Array(pCount * 3);
-      for (let i = 0; i < pCount; i++) {
-        pPos[i * 3] = (Math.random() - 0.5) * 12;
-        pPos[i * 3 + 1] = (Math.random() - 0.5) * 5;
-        pPos[i * 3 + 2] = (Math.random() - 0.5) * 10 - 2;
-      }
-      pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-      particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.032, transparent: true, opacity: 0.45 }));
-      scene.add(particles);
-
-      // Build 3D Spatial Dock (Taskbar) & 3D Home Window
-      buildSpatialDock();
-      buildSpatialWindow();
-      buildVirtualKeyboard();
-      buildOptionalDepthOrb();
-
-      // Build 2 reusable 3D Hand Rigs
-      for (let h = 0; h < 2; h++) {
-        handRigs.push(createHandRig(h === 0 ? 0x38bdf8 : 0xa78bfa));
-      }
-
-      onResize();
-      window.addEventListener('resize', onResize);
+      m.position.set(...markers[i].pos);
+      scene.add(m);
     }
 
-    // =========================================================================
-    // 3D Spatial Dock (VisionOS Glass Taskbar inside the 3D world!)
-    // =========================================================================
-    function configureCrispTexture(tex) {
-      if (!tex) return tex;
-      tex.generateMipmaps = false;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      if (renderer && renderer.capabilities) {
-        tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
-      }
-      tex.needsUpdate = true;
-      return tex;
-    }
+    // --- 3. Tạo 2 bàn tay 3D gắn theo góc nhìn VR (chỉ 2 draw call / bàn tay) ---
+    const MAX_HANDS = 2;
+    const handVisuals = [];
+
+    for (let h = 0; h < MAX_HANDS; h++) {
+      const linePos = new Float32Array(BONES.length * 2 * 3);
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute("position", new THREE.BufferAttribute(linePos, 3));
+      const lineMat = new THREE.LineBasicMaterial({ color: 0x58a6ff });
+      const lines = new THREE.LineSegments(lineGeo, lineMat);
+      lines.frustumCulled = false;
+
+      const ptsPos = new Float32Array(21 * 3);
+      const ptsGeo = new THREE.BufferGeometry();
+      ptsGeo.setAttribute("position", new THREE.BufferAttribute(ptsPos, 3));
+      const ptsMat = new THREE.PointsMaterial({ color: 0xf0f6fc, size: 0.022, sizeAttenuation: true });
+      const points = new THREE.Points(ptsGeo, ptsMat);
+      points.frustumCulled = false;
 
-    function applySharpness(level) {
-      state.sharpness = level;
-      if (renderer) {
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, state.sharpness));
-        renderer.setSize(window.innerWidth, window.innerHeight);
-      }
-      const lbl = level <= 1.0 ? 'Mượt (1×)' : (level <= 1.5 ? 'Nét (1.25×)' : 'Siêu nét (2×)');
-      showToast(`Độ nét: ${lbl}`);
-    }
-
-    function toggleArGrid() {
-      state.showGrid = !state.showGrid;
-      if (gridHelper) gridHelper.visible = state.showGrid;
-      arDepthRings.forEach(r => r.visible = state.showGrid);
-      showToast(state.showGrid ? 'Đã hiện lưới không gian AR' : 'Đã ẩn lưới không gian AR');
-    }
-
-    function buildSpatialDock() {
-      dockGroup = new THREE.Group();
-      dockGroup.position.set(0, -0.38, -2.15);
-      dockGroup.rotation.x = -0.16;
-
-      dockCanvas = document.createElement('canvas');
-      dockCanvas.width = DOCK_W * UI_SCALE;
-      dockCanvas.height = DOCK_H * UI_SCALE;
-      dockCtx = dockCanvas.getContext('2d');
-      dockTex = configureCrispTexture(new THREE.CanvasTexture(dockCanvas));
-
-      const panelGeo = new THREE.PlaneGeometry(2.15, 0.40);
-      const panelMat = new THREE.MeshBasicMaterial({ map: dockTex, transparent: true, side: THREE.DoubleSide });
-      const panelMesh = new THREE.Mesh(panelGeo, panelMat);
-      panelMesh.userData = { kind: 'dock-panel' };
-      dockGroup.add(panelMesh);
-      spatialHitTargets.push(panelMesh);
-
-      // Sleek VisionOS bottom grab bar pill
-      const barGeo = new THREE.BoxGeometry(0.62, 0.028, 0.028);
-      const barMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.6 });
-      const grabBar = new THREE.Mesh(barGeo, barMat);
-      grabBar.position.set(0, -0.255, 0.01);
-      grabBar.userData = { kind: 'grab-handle', target: dockGroup, label: 'Dock 3D' };
-      dockGroup.userData.grabBar = grabBar;
-      dockGroup.add(grabBar);
-      spatialHitTargets.push(grabBar);
-
-      // Larger invisible hit area around grab bar so fingers/pinches catch it effortlessly
-      const barHit = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.95, 0.16),
-        new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
-      );
-      barHit.position.set(0, -0.255, 0.02);
-      barHit.userData = { kind: 'grab-handle', target: dockGroup, label: 'Dock 3D' };
-      dockGroup.add(barHit);
-      spatialHitTargets.push(barHit);
-
-      scene.add(dockGroup);
-      redrawDock();
-    }
-
-    function isDockActive(id) {
-      if (id === 'cam') return state.camRunning;
-      if (id === 'skel') return state.showSkeleton;
-      if (id === 'mode') return state.arMode;
-      if (id === 'gyro') return state.gyroEnabled;
-      if (id === 'stereo') return state.stereoMode;
-      return false;
-    }
-
-    function redrawDock() {
-      const ctx = dockCtx;
-      ctx.setTransform(UI_SCALE, 0, 0, UI_SCALE, 0, 0);
-      ctx.clearRect(0, 0, DOCK_W, DOCK_H);
-
-      // Outer frosted glass capsule
-      roundRect(ctx, 14, 16, DOCK_W - 28, DOCK_H - 32, 78);
-      ctx.fillStyle = 'rgba(11, 18, 36, 0.78)';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
-      ctx.stroke();
-
-      // Buttons
-      const padX = 44;
-      const gap = 16;
-      const count = DOCK_BUTTONS.length;
-      const bw = (DOCK_W - padX * 2 - gap * (count - 1)) / count;
-      const bh = DOCK_H - 64;
-      const by = 32;
-
-      DOCK_BUTTONS.forEach((b, i) => {
-        const bx = padX + i * (bw + gap);
-        const active = isDockActive(b.id);
-        const hovered = dockHoverId === b.id;
-
-        roundRect(ctx, bx, by, bw, bh, 34);
-        ctx.fillStyle = active
-          ? 'rgba(14, 165, 233, 0.34)'
-          : (hovered ? 'rgba(148, 163, 184, 0.25)' : 'rgba(30, 41, 59, 0.62)');
-        ctx.fill();
-        ctx.lineWidth = active || hovered ? 3 : 2;
-        ctx.strokeStyle = active ? b.color : (hovered ? 'rgba(255,255,255,0.55)' : 'rgba(148,163,184,0.22)');
-        ctx.stroke();
-
-        // Status dot
-        ctx.beginPath();
-        ctx.arc(bx + bw / 2, by + 34, 9, 0, Math.PI * 2);
-        ctx.fillStyle = active ? b.color : 'rgba(148,163,184,0.45)';
-        ctx.fill();
-
-        // Label
-        ctx.fillStyle = active ? '#f8fafc' : '#cbd5e1';
-        ctx.font = '700 26px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        let lbl = b.label;
-        if (b.id === 'mode') lbl = state.arMode ? 'AR' : 'VR';
-        if (b.id === 'flip') lbl = state.facingMode === 'user' ? 'TRƯỚC' : 'SAU';
-        if (b.id === 'gyro') lbl = state.gyroEnabled ? '360° ON' : '360°';
-        if (b.id === 'cam') lbl = state.camRunning ? 'CAM ON' : 'CAM';
-        if (b.id === 'skel') lbl = state.showSkeleton ? 'XƯƠNG' : 'ẨN X.';
-        ctx.fillText(lbl, bx + bw / 2, by + bh - 34);
-      });
-
-      dockTex.needsUpdate = true;
-    }
-
-    function hitDockButton(uv) {
-      if (!uv) return null;
-      const cx = uv.x * DOCK_W;
-      const padX = 44;
-      const gap = 16;
-      const count = DOCK_BUTTONS.length;
-      const bw = (DOCK_W - padX * 2 - gap * (count - 1)) / count;
-      for (let i = 0; i < count; i++) {
-        const bx = padX + i * (bw + gap);
-        if (cx >= bx && cx <= bx + bw) return DOCK_BUTTONS[i].id;
-      }
-      return null;
-    }
-
-    function triggerDockButton(id) {
-      playClick(680);
-      if (id === 'cam') {
-        if (state.camRunning) stopCamera();
-        else startCamera();
-      } else if (id === 'skel') {
-        state.showSkeleton = !state.showSkeleton;
-        showToast(state.showSkeleton ? 'Khung xương tay: BẬT' : 'Khung xương tay: TẮT');
-      } else if (id === 'mode') {
-        state.arMode = !state.arMode;
-        updateArVisibility();
-        showToast(state.arMode ? 'Chế độ AR (Giữ lưới chiều sâu VR)' : 'Chế độ VR thuần');
-      } else if (id === 'gyro') {
-        if (state.gyroEnabled) disableGyro('Đã tắt con quay — kéo nền để xoay 360°');
-        else enableGyro();
-      } else if (id === 'flip') {
-        flipCamera();
-      } else if (id === 'stereo') {
-        state.stereoMode = !state.stereoMode;
-        el.stereoDivider.classList.toggle('hidden', !state.stereoMode);
-        showToast(state.stereoMode ? 'Chế độ 2 mắt VR: BẬT' : 'Chế độ 2 mắt VR: TẮT');
-      }
-      redrawDock();
-      redrawWindow();
-    }
-
-    // =========================================================================
-    // 3D Spatial Glass Window (Apps: Home, Clock/Pomodoro, Notes, Music)
-    // =========================================================================
-    function buildSpatialWindow() {
-      winGroup = new THREE.Group();
-      winGroup.position.set(0, 0.72, -2.75);
-
-      winCanvas = document.createElement('canvas');
-      winCanvas.width = WIN_W * UI_SCALE;
-      winCanvas.height = WIN_H * UI_SCALE;
-      winCtx = winCanvas.getContext('2d');
-      winTex = configureCrispTexture(new THREE.CanvasTexture(winCanvas));
-
-      const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.65, 1.66),
-        new THREE.MeshBasicMaterial({ map: winTex, transparent: true, side: THREE.DoubleSide })
-      );
-      mesh.userData = { kind: 'win-panel' };
-      winGroup.add(mesh);
-      spatialHitTargets.push(mesh);
-
-      // Bottom grab bar handle for moving the 3D window anywhere in space!
-      const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, 0.032, 0.032),
-        new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.65 })
-      );
-      bar.position.set(0, -0.90, 0.01);
-      bar.userData = { kind: 'grab-handle', target: winGroup, label: 'Cửa sổ 3D' };
-      winGroup.userData.grabBar = bar;
-      winGroup.add(bar);
-      spatialHitTargets.push(bar);
-
-      const barHit = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.15, 0.22),
-        new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
-      );
-      barHit.position.set(0, -0.90, 0.02);
-      barHit.userData = { kind: 'grab-handle', target: winGroup, label: 'Cửa sổ 3D' };
-      winGroup.add(barHit);
-      spatialHitTargets.push(barHit);
-
-      scene.add(winGroup);
-      redrawWindow();
-    }
-
-    function drawWinBtn(ctx, x, y, w, h, id, title, subtitle, accent, active = false) {
-      const hovered = winHoverId === id;
-      roundRect(ctx, x, y, w, h, 28);
-      ctx.fillStyle = active
-        ? 'rgba(14, 165, 233, 0.30)'
-        : (hovered ? 'rgba(148, 163, 184, 0.24)' : 'rgba(30, 41, 59, 0.56)');
-      ctx.fill();
-      ctx.lineWidth = hovered || active ? 3 : 2;
-      ctx.strokeStyle = active ? accent : (hovered ? 'rgba(255,255,255,0.65)' : 'rgba(148,163,184,0.22)');
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(x + w / 2, y + h * 0.34, 24, 0, Math.PI * 2);
-      ctx.fillStyle = accent;
-      ctx.globalAlpha = 0.22;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.beginPath();
-      ctx.arc(x + w / 2, y + h * 0.34, 10, 0, Math.PI * 2);
-      ctx.fillStyle = accent;
-      ctx.fill();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 28px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(title, x + w / 2, y + h * 0.64);
-      if (subtitle) {
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '500 18px Inter, system-ui, sans-serif';
-        ctx.fillText(subtitle, x + w / 2, y + h * 0.82);
-      }
-
-      winButtons.push({ id, x, y, w, h });
-    }
-
-    // =========================================================================
-    // 3D Floating Virtual Keyboard (Apple Vision Pro Style Glass Panel)
-    // =========================================================================
-    const KB_ROWS = [
-      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-      ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
-      ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
-      ['SHIFT', 'z', 'x', 'c', 'v', 'b', 'n', 'm', 'BKSP'],
-      ['.com', '/', '.', 'SPACE', 'ENTER', 'DONE']
-    ];
-
-    function buildVirtualKeyboard() {
-      kbGroup = new THREE.Group();
-      kbGroup.position.set(0, -0.02, -2.28);
-      kbGroup.rotation.x = -0.22;
-      kbGroup.visible = false;
-
-      kbCanvas = document.createElement('canvas');
-      kbCanvas.width = KB_W * UI_SCALE;
-      kbCanvas.height = KB_H * UI_SCALE;
-      kbCtx = kbCanvas.getContext('2d');
-      kbTex = configureCrispTexture(new THREE.CanvasTexture(kbCanvas));
-
-      kbMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.38, 0.98),
-        new THREE.MeshBasicMaterial({ map: kbTex, transparent: true, side: THREE.DoubleSide })
-      );
-      kbMesh.userData = { kind: 'kb-panel' };
-      kbGroup.add(kbMesh);
-
-      kbBar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, 0.03, 0.03),
-        new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.65 })
-      );
-      kbBar.position.set(0, -0.55, 0.012);
-      kbBar.userData = { kind: 'grab-handle', target: kbGroup, label: 'Bàn phím 3D' };
-      kbGroup.userData.grabBar = kbBar;
-      kbGroup.add(kbBar);
-
-      kbBarHit = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.05, 0.18),
-        new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
-      );
-      kbBarHit.position.set(0, -0.55, 0.02);
-      kbBarHit.userData = { kind: 'grab-handle', target: kbGroup, label: 'Bàn phím 3D' };
-      kbGroup.add(kbBarHit);
-
-      scene.add(kbGroup);
-      redrawKeyboard();
-    }
-
-    function setKeyboardVisible(visible) {
-      kbOpen = !!visible;
-      if (!kbGroup) return;
-      kbGroup.visible = kbOpen;
-      const targets = [kbMesh, kbBar, kbBarHit];
-      if (kbOpen) {
-        for (const t of targets) {
-          if (!spatialHitTargets.includes(t)) spatialHitTargets.push(t);
-        }
-        positionKeyboardNearCamera();
-        redrawKeyboard();
-      } else {
-        for (const t of targets) {
-          const idx = spatialHitTargets.indexOf(t);
-          if (idx >= 0) spatialHitTargets.splice(idx, 1);
-        }
-        kbHoverId = null;
-      }
-      redrawWindow();
-    }
-
-    function positionKeyboardNearCamera() {
-      if (!camera || !kbGroup) return;
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      forward.y = 0;
-      if (forward.lengthSq() < 0.0001) forward.set(0, 0, -1);
-      forward.normalize();
-      kbGroup.position.copy(camera.position).addScaledVector(forward, 2.2);
-      kbGroup.position.y = camera.position.y - 0.08;
-      kbGroup.lookAt(camera.position.x, kbGroup.position.y, camera.position.z);
-      kbGroup.rotateX(-0.22);
-    }
-
-    function openVirtualKeyboard(opts = {}) {
-      kbSession = {
-        label: opts.label || 'Gõ văn bản',
-        value: opts.value || '',
-        onChange: opts.onChange || null,
-        onDone: opts.onDone || null
-      };
-      setKeyboardVisible(true);
-      showToast(`Đã mở Bàn phím 3D (${kbSession.label})`);
-    }
-
-    function redrawKeyboard() {
-      if (!kbCtx) return;
-      const ctx = kbCtx;
-      kbKeys.length = 0;
-      ctx.setTransform(UI_SCALE, 0, 0, UI_SCALE, 0, 0);
-      ctx.clearRect(0, 0, KB_W, KB_H);
-
-      // Frosted dark glass shell
-      roundRect(ctx, 8, 8, KB_W - 16, KB_H - 16, 36);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.stroke();
-
-      // Top text preview bar
-      roundRect(ctx, 28, 22, KB_W - 134, 52, 16);
-      ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-      ctx.stroke();
-
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '700 18px Inter, system-ui, sans-serif';
-      ctx.fillText(kbSession.label + ':', 44, 55);
-      const labelW = ctx.measureText(kbSession.label + ': ').width;
-
-      const flatVal = (kbSession.value || '').replace(/\n/g, ' ↵ ');
-      const shown = flatVal.length > 48 ? '…' + flatVal.slice(-47) : flatVal;
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '500 22px Inter, system-ui, sans-serif';
-      ctx.fillText(shown + '|', 46 + labelW, 56);
-
-      // Close button
-      const closeX = KB_W - 92, closeY = 22, closeW = 64, closeH = 52;
-      const isCloseHover = kbHoverId === 'CLOSE';
-      roundRect(ctx, closeX, closeY, closeW, closeH, 16);
-      ctx.fillStyle = isCloseHover ? 'rgba(248, 113, 113, 0.45)' : 'rgba(248, 113, 113, 0.22)';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#f87171';
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#fecaca';
-      ctx.font = '700 26px Inter, system-ui, sans-serif';
-      ctx.fillText('×', closeX + closeW / 2, closeY + 35);
-      kbKeys.push({ id: 'CLOSE', x: closeX, y: closeY, w: closeW, h: closeH });
-
-      // Key rows
-      const startY = 88, rowH = 58, rowGap = 8, keyGap = 8;
-      const padX = 28;
-      const usableW = KB_W - padX * 2;
-      const now = performance.now();
-
-      KB_ROWS.forEach((row, rIdx) => {
-        const weights = row.map(k => {
-          if (k === 'SPACE') return 3.6;
-          if (k === 'SHIFT' || k === 'BKSP' || k === 'ENTER' || k === 'DONE') return 1.5;
-          if (k === '.com') return 1.25;
-          return 1.0;
-        });
-        const totalWeight = weights.reduce((a, b) => a + b, 0);
-        const totalGaps = (row.length - 1) * keyGap;
-        let x = padX + (rIdx === 2 ? 28 : 0);
-        const rowUsableW = usableW - (rIdx === 2 ? 56 : 0);
-        const y = startY + rIdx * (rowH + rowGap);
-
-        row.forEach((k, cIdx) => {
-          const w = ((rowUsableW - totalGaps) * weights[cIdx]) / totalWeight;
-          const hover = kbHoverId === k;
-          const flash = kbFlashKey === k && now < kbFlashUntil;
-          const activeShift = k === 'SHIFT' && kbShift;
-          const isDone = k === 'DONE';
-
-          roundRect(ctx, x, y, w, rowH, 14);
-          if (flash) ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
-          else if (isDone) ctx.fillStyle = hover ? 'rgba(52, 211, 153, 0.5)' : 'rgba(52, 211, 153, 0.28)';
-          else if (activeShift) ctx.fillStyle = 'rgba(56, 189, 248, 0.42)';
-          else if (hover) ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
-          else ctx.fillStyle = 'rgba(51, 65, 85, 0.86)';
-          ctx.fill();
-
-          ctx.lineWidth = hover || activeShift || isDone ? 2.5 : 1.5;
-          ctx.strokeStyle = isDone ? '#34d399' : (hover || activeShift ? '#38bdf8' : 'rgba(255,255,255,0.16)');
-          ctx.stroke();
-
-          let label = k;
-          if (k === 'SHIFT') label = kbShift ? '⇧ HOA' : '⇧ hoa';
-          else if (k === 'BKSP') label = '⌫ Xóa';
-          else if (k === 'SPACE') label = 'Dấu cách';
-          else if (k === 'ENTER') label = '↵ Dòng';
-          else if (k === 'DONE') label = '✓ Xong';
-          else if (k.length === 1 && kbShift) label = k.toUpperCase();
-
-          ctx.fillStyle = '#f8fafc';
-          ctx.textAlign = 'center';
-          ctx.font = (label.length > 2 ? '600 20px' : '600 24px') + ' Inter, system-ui, sans-serif';
-          ctx.fillText(label, x + w / 2, y + 37);
-
-          kbKeys.push({ id: k, x, y, w, h: rowH });
-          x += w + keyGap;
-        });
-      });
-
-      kbTex.needsUpdate = true;
-    }
-
-    function hitKeyboardKey(uv) {
-      if (!uv) return null;
-      const cx = uv.x * KB_W;
-      const cy = (1 - uv.y) * KB_H;
-      for (const k of kbKeys) {
-        if (cx >= k.x && cx <= k.x + k.w && cy >= k.y && cy <= k.y + k.h) return k.id;
-      }
-      return null;
-    }
-
-    function triggerKeyboardKey(id) {
-      playClick(id === 'DONE' ? 880 : (id === 'BKSP' ? 420 : 660));
-      kbFlashKey = id;
-      kbFlashUntil = performance.now() + 140;
-
-      if (id === 'CLOSE') {
-        setKeyboardVisible(false);
-        return;
-      }
-      if (id === 'SHIFT') {
-        kbShift = !kbShift;
-        redrawKeyboard();
-        return;
-      }
-      if (id === 'DONE') {
-        const doneCb = kbSession.onDone;
-        const val = kbSession.value;
-        setKeyboardVisible(false);
-        if (doneCb) doneCb(val);
-        return;
-      }
-      if (id === 'BKSP') kbSession.value = kbSession.value.slice(0, -1);
-      else if (id === 'SPACE') kbSession.value += ' ';
-      else if (id === 'ENTER') kbSession.value += '\n';
-      else if (id.length === 1) {
-        kbSession.value += kbShift ? id.toUpperCase() : id;
-        if (kbShift) kbShift = false;
-      } else {
-        kbSession.value += id;
-      }
-
-      if (kbSession.onChange) kbSession.onChange(kbSession.value);
-      redrawKeyboard();
-    }
-
-    function redrawWindow() {
-      const ctx = winCtx;
-      winButtons = [];
-      ctx.setTransform(UI_SCALE, 0, 0, UI_SCALE, 0, 0);
-      ctx.clearRect(0, 0, WIN_W, WIN_H);
-
-      // Glass window background
-      roundRect(ctx, 14, 14, WIN_W - 28, WIN_H - 28, 48);
-      ctx.fillStyle = 'rgba(10, 17, 34, 0.80)';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-      ctx.stroke();
-
-      // Header status bar INSIDE the 3D window (zero 2D HUD stuck on screen!)
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 30px Inter, system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(state.activeApp === 'home' ? 'Mini visionOS' : (
-        state.activeApp === 'clock' ? 'Đồng hồ thời gian thực' : (
-          state.activeApp === 'draw' ? 'Vẽ tranh 3D' : (
-            state.activeApp === 'notes' ? 'Ghi chú 3D' : (
-              state.activeApp === 'settings' ? 'Cài đặt hệ thống' : 'Nhạc Không Gian'
-            )
-          )
-        )
-      ), 56, 68);
-
-      // Telemetry pills on top-right of the 3D window + ⚙ Settings pill
-      const fpsCol = state.fps >= 40 ? '#34d399' : (state.fps >= 25 ? '#fbbf24' : '#f87171');
-      ctx.textAlign = 'right';
-      ctx.font = '600 22px Inter, system-ui, sans-serif';
-      ctx.fillStyle = fpsCol;
-      ctx.fillText(`${state.fps || '--'} FPS`, WIN_W - 216, 68);
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText(`${timeStr}  •  ${state.handsCount} tay  •  `, WIN_W - 310, 68);
-
-      // Settings pill inside header
-      const setX = WIN_W - 196, setY = 40, setW = 144, setH = 54;
-      const setActive = state.activeApp === 'settings';
-      const setHover = winHoverId === 'app-settings';
-      roundRect(ctx, setX, setY, setW, setH, 27);
-      ctx.fillStyle = setActive ? 'rgba(56, 189, 248, 0.35)' : (setHover ? 'rgba(148, 163, 184, 0.35)' : 'rgba(30, 41, 59, 0.85)');
-      ctx.fill();
-      ctx.lineWidth = setActive || setHover ? 2.5 : 1.5;
-      ctx.strokeStyle = setActive ? '#38bdf8' : 'rgba(148, 163, 184, 0.45)';
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '600 21px Inter, system-ui, sans-serif';
-      ctx.fillText('⚙ Cài đặt', setX + setW / 2, setY + setH / 2 + 1);
-      winButtons.push({ id: 'app-settings', x: setX, y: setY, w: setW, h: setH });
-
-      // Divider
-      ctx.strokeStyle = 'rgba(148,163,184,0.18)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(56, 108);
-      ctx.lineTo(WIN_W - 56, 108);
-      ctx.stroke();
-
-      // Back button when inside sub-app
-      if (state.activeApp !== 'home') {
-        drawWinBtn(ctx, 56, 132, 160, 62, 'back', '← Home', '', '#38bdf8');
-      }
-
-      if (state.activeApp === 'home') {
-        const cols = 3, gap = 28, padX = 56, startY = 148;
-        const bw = (WIN_W - padX * 2 - gap * (cols - 1)) / cols;
-        const bh = 200;
-        drawWinBtn(ctx, padX + (bw + gap) * 0, startY, bw, bh, 'app-clock', 'Đồng hồ', 'Thời gian thực', '#38bdf8');
-        drawWinBtn(ctx, padX + (bw + gap) * 1, startY, bw, bh, 'app-draw', 'Vẽ 3D', state.drawMode ? 'Đang bật cọ' : `${state.strokeCount} nét`, '#f472b6', state.drawMode);
-        drawWinBtn(ctx, padX + (bw + gap) * 2, startY, bw, bh, 'app-notes', 'Ghi chú', `${state.noteIdx + 1}/${NOTES.length} trang`, '#34d399');
-
-        drawWinBtn(ctx, padX + (bw + gap) * 0, startY + bh + gap, bw, bh, 'app-music', 'Nhạc', state.musicPlaying ? 'Đang phát' : 'Ambient Synth', '#e879f9', state.musicPlaying);
-        drawWinBtn(ctx, padX + (bw + gap) * 1, startY + bh + gap, bw, bh, 'act-fs', 'Toàn MH', 'Ẩn thanh web', '#818cf8');
-        drawWinBtn(ctx, padX + (bw + gap) * 2, startY + bh + gap, bw, bh, 'act-recenter', 'Đặt lại', 'Căn trước mặt', '#22d3ee');
-      } else if (state.activeApp === 'clock') {
-        const hh = String(now.getHours()).padStart(2, '0');
-        const mm = String(now.getMinutes()).padStart(2, '0');
-        const ss = String(now.getSeconds()).padStart(2, '0');
-        const dateStr = now.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '700 132px Inter, system-ui, sans-serif';
-        ctx.fillText(`${hh}:${mm}:${ss}`, WIN_W / 2, 345);
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '500 32px Inter, system-ui, sans-serif';
-        ctx.fillText(dateStr, WIN_W / 2, 465);
-        ctx.fillStyle = '#64748b';
-        ctx.font = '500 22px Inter, system-ui, sans-serif';
-        ctx.fillText('Múi giờ thiết bị • Cập nhật mỗi giây', WIN_W / 2, 525);
-      } else if (state.activeApp === 'draw') {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = state.drawMode ? '#34d399' : '#cbd5e1';
-        ctx.font = '600 22px Inter, system-ui, sans-serif';
-        ctx.fillText(
-          state.drawMode ? 'ĐANG BẬT VẼ 3D: Chụm tay hoặc kéo chuột ở vùng trống' : 'Chọn màu & độ dày rồi bấm "Bật vẽ" để vẽ khối 3D',
-          WIN_W / 2, 194
-        );
-
-        // 12-color basic palette (2 rows x 6)
-        const swSize = 60, swGapX = 28, swGapY = 16;
-        const cols = 6;
-        const totalSwW = cols * swSize + (cols - 1) * swGapX;
-        const startSwX = (WIN_W - totalSwW) / 2;
-        const startSwY = 214;
-        DRAW_COLORS.forEach((item, i) => {
-          const r = Math.floor(i / cols);
-          const c = i % cols;
-          const sx = startSwX + c * (swSize + swGapX);
-          const sy = startSwY + r * (swSize + swGapY);
-          const selected = state.drawColor === item.hex;
-          roundRect(ctx, sx, sy, swSize, swSize, 30);
-          ctx.fillStyle = item.hex;
-          ctx.fill();
-          ctx.lineWidth = selected ? 6 : 2;
-          ctx.strokeStyle = selected ? '#38bdf8' : 'rgba(255,255,255,0.28)';
-          ctx.stroke();
-          if (selected) {
-            roundRect(ctx, sx - 5, sy - 5, swSize + 10, swSize + 10, 35);
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-          }
-          winButtons.push({ id: `col-${i}`, x: sx, y: sy, w: swSize, h: swSize });
-        });
-
-        // Brush thickness selector (4 volumetric 3D presets)
-        const szW = 164, szH = 60, szGap = 18;
-        const totalSzW = DRAW_SIZES.length * szW + (DRAW_SIZES.length - 1) * szGap;
-        const startSzX = (WIN_W - totalSzW) / 2;
-        const szY = 382;
-        DRAW_SIZES.forEach((sz, idx) => {
-          const bx = startSzX + idx * (szW + szGap);
-          const active = state.drawSizeIdx === idx;
-          roundRect(ctx, bx, szY, szW, szH, 22);
-          ctx.fillStyle = active ? 'rgba(56, 189, 248, 0.28)' : 'rgba(30, 41, 59, 0.85)';
-          ctx.fill();
-          ctx.lineWidth = active ? 3.5 : 2;
-          ctx.strokeStyle = active ? '#38bdf8' : 'rgba(148, 163, 184, 0.35)';
-          ctx.stroke();
-
-          // Live dot preview showing brush thickness & color
-          const dotR = 5 + idx * 4.5;
-          ctx.beginPath();
-          ctx.arc(bx + 32, szY + szH / 2, dotR, 0, Math.PI * 2);
-          ctx.fillStyle = state.drawColor;
-          ctx.fill();
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-          ctx.stroke();
-
-          ctx.textAlign = 'left';
-          ctx.fillStyle = active ? '#ffffff' : '#cbd5e1';
-          ctx.font = '600 22px Inter, system-ui, sans-serif';
-          ctx.fillText(sz.label, bx + 58, szY + szH / 2 + 8);
-          winButtons.push({ id: `size-${idx}`, x: bx, y: szY, w: szW, h: szH });
-        });
-
-        const curColorObj = DRAW_COLORS.find(c => c.hex === state.drawColor) || DRAW_COLORS[0];
-        const curSizeObj = DRAW_SIZES[state.drawSizeIdx] || DRAW_SIZES[1];
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '500 20px Inter, system-ui, sans-serif';
-        ctx.fillText(`Màu: ${curColorObj.name}  •  Độ dày: ${curSizeObj.label}  •  Đã vẽ: ${state.strokeCount} nét 3D`, WIN_W / 2, 474);
-
-        drawWinBtn(ctx, 136, 494, 236, 94, 'draw-toggle', state.drawMode ? 'Tắt vẽ' : 'Bật vẽ', state.drawMode ? 'Đang bật' : 'Tạm nghỉ', state.drawMode ? '#34d399' : '#38bdf8', state.drawMode);
-        drawWinBtn(ctx, 394, 494, 236, 94, 'draw-undo', 'Hoàn tác', 'Bỏ nét cuối', '#fbbf24');
-        drawWinBtn(ctx, 652, 494, 236, 94, 'draw-clear', 'Xóa hết', 'Dọn phòng', '#f87171');
-      } else if (state.activeApp === 'notes') {
-        roundRect(ctx, 56, 214, WIN_W - 112, 272, 26);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.fill();
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = '500 26px Inter, system-ui, sans-serif';
-        const rawLines = (NOTES[state.noteIdx] || '').split('\n');
-        const wrapped = [];
-        for (const ln of rawLines) {
-          let cur = '';
-          for (const ch of ln) {
-            if (ctx.measureText(cur + ch).width > WIN_W - 176) { wrapped.push(cur); cur = ch; }
-            else cur += ch;
-          }
-          wrapped.push(cur);
-        }
-        wrapped.slice(0, 5).forEach((ln, idx) => ctx.fillText(ln, 88, 264 + idx * 46));
-        drawWinBtn(ctx, 136, 504, 240, 82, 'note-edit', kbOpen ? 'Ẩn bàn phím' : 'Gõ chữ (VR)', 'Tự lưu', '#38bdf8', kbOpen);
-        drawWinBtn(ctx, 396, 504, 232, 82, 'note-new', 'Trang mới +', 'Tạo thêm', '#c084fc');
-        drawWinBtn(ctx, 648, 504, 240, 82, 'note-next', 'Trang tiếp →', `${state.noteIdx + 1}/${NOTES.length}`, '#34d399');
-      } else if (state.activeApp === 'music') {
-        ctx.textAlign = 'center';
-        ctx.fillStyle = state.musicPlaying ? '#e879f9' : '#94a3b8';
-        ctx.font = '700 44px Inter, system-ui, sans-serif';
-        ctx.fillText(state.musicPlaying ? '♫ Ambient Space Pad' : 'Chưa phát nhạc', WIN_W / 2, 310);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '500 24px Inter, system-ui, sans-serif';
-        ctx.fillText('Tổng hợp trực tiếp bằng Web Audio API (0 tốn mạng)', WIN_W / 2, 370);
-        drawWinBtn(ctx, 362, 430, 300, 120, 'music-toggle', state.musicPlaying ? 'Tạm dừng' : 'Phát nhạc', '', '#e879f9', state.musicPlaying);
-      } else if (state.activeApp === 'settings') {
-        const bw = 290, bh = 96, gap = 22, startX = (WIN_W - (bw * 3 + gap * 2)) / 2;
-        // Row 1: Sharpness
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '600 20px Inter, system-ui, sans-serif';
-        ctx.fillText('ĐỘ NÉT MÀN HÌNH (WebGL PixelRatio)', startX, 206);
-        drawWinBtn(ctx, startX, 224, bw, bh, 'sharp-1', 'Mượt (1×)', 'Mặc định', '#34d399', state.sharpness <= 1.0);
-        drawWinBtn(ctx, startX + bw + gap, 224, bw, bh, 'sharp-15', 'Nét (1.25×)', 'Khuyên dùng', '#38bdf8', state.sharpness > 1.0 && state.sharpness <= 1.5);
-        drawWinBtn(ctx, startX + (bw + gap) * 2, 224, bw, bh, 'sharp-2', 'Siêu nét (2×)', 'Rõ chữ trên ĐT', '#c084fc', state.sharpness >= 2.0);
-
-        // Row 2: Camera & AR
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '600 20px Inter, system-ui, sans-serif';
-        ctx.fillText('CAMERA & HIỂN THỊ AR', startX, 348);
-        drawWinBtn(ctx, startX, 366, bw, bh, 'set-cam', state.facingMode === 'environment' ? 'Cam: SAU' : 'Cam: TRƯỚC', 'Bấm để đổi', '#38bdf8');
-        drawWinBtn(ctx, startX + bw + gap, 366, bw, bh, 'set-mirror', state.mirror ? 'Lật gương: BẬT' : 'Lật gương: TẮT', 'Chiều camera', '#fbbf24', state.mirror);
-        drawWinBtn(ctx, startX + (bw + gap) * 2, 366, bw, bh, 'set-grid', state.showGrid ? 'Lưới AR: HIỆN' : 'Lưới AR: ẨN', 'Mặt phẳng sàn', '#34d399', state.showGrid);
-
-        // Row 3: AI & Utility
-        drawWinBtn(ctx, startX, 482, bw, bh, 'set-hands', `AI: ${state.maxHands} tay`, 'Chạm để đổi 1/2', '#e879f9', state.maxHands === 2);
-        drawWinBtn(ctx, startX + bw + gap, 482, bw, bh, 'set-skel', state.showSkeleton ? 'Xương tay: BẬT' : 'Xương tay: TẮT', 'Hiện khớp nối', '#38bdf8', state.showSkeleton);
-        drawWinBtn(ctx, startX + (bw + gap) * 2, 482, bw, bh, 'act-recenter', 'Đưa UI về giữa', 'Căn trước mặt', '#f87171');
-      }
-
-      winTex.needsUpdate = true;
-    }
-
-    function hitWindowButton(uv) {
-      if (!uv) return null;
-      const cx = uv.x * WIN_W;
-      const cy = (1 - uv.y) * WIN_H;
-      for (const b of winButtons) {
-        if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) return b.id;
-      }
-      return null;
-    }
-
-    function triggerWindowButton(id) {
-      playClick(720);
-      if (id === 'back') state.activeApp = 'home';
-      else if (id === 'app-clock') state.activeApp = 'clock';
-      else if (id === 'app-draw') state.activeApp = 'draw';
-      else if (id === 'app-notes') state.activeApp = 'notes';
-      else if (id === 'app-music') state.activeApp = 'music';
-      else if (id === 'note-next') {
-        state.noteIdx = (state.noteIdx + 1) % NOTES.length;
-        if (kbOpen) {
-          kbSession.value = NOTES[state.noteIdx] || '';
-          redrawKeyboard();
-        }
-      } else if (id === 'note-new') {
-        NOTES.push('');
-        state.noteIdx = NOTES.length - 1;
-        saveNotes();
-        openVirtualKeyboard({
-          label: `Ghi chú #${state.noteIdx + 1}`,
-          value: '',
-          onChange: (val) => { NOTES[state.noteIdx] = val; saveNotes(); redrawWindow(); },
-          onDone: (val) => { NOTES[state.noteIdx] = val; saveNotes(); redrawWindow(); showToast('Đã lưu ghi chú'); }
-        });
-      } else if (id === 'note-edit') {
-        if (kbOpen) setKeyboardVisible(false);
-        else {
-          openVirtualKeyboard({
-            label: `Ghi chú #${state.noteIdx + 1}`,
-            value: NOTES[state.noteIdx] || '',
-            onChange: (val) => { NOTES[state.noteIdx] = val; saveNotes(); redrawWindow(); },
-            onDone: (val) => { NOTES[state.noteIdx] = val; saveNotes(); redrawWindow(); showToast('Đã lưu ghi chú'); }
-          });
-        }
-      }
-      else if (id === 'draw-toggle') {
-        state.drawMode = !state.drawMode;
-        showToast(state.drawMode ? 'Chế độ Vẽ 3D: BẬT (kéo hoặc chụm tay ngoài vùng trống)' : 'Đã tắt chế độ Vẽ 3D');
-      } else if (id === 'draw-undo') {
-        undoStroke3D();
-      } else if (id === 'draw-clear') {
-        clearStrokes3D();
-      } else if (id.startsWith('col-')) {
-        const chosen = DRAW_COLORS[+id.slice(4)] || DRAW_COLORS[0];
-        state.drawColor = chosen.hex;
-        state.drawMode = true;
-        showToast(`Đã chọn màu ${chosen.name}`);
-      } else if (id.startsWith('size-')) {
-        const idx = +id.slice(5);
-        if (DRAW_SIZES[idx]) {
-          state.drawSizeIdx = idx;
-          state.drawMode = true;
-          showToast(`Độ dày cọ 3D: ${DRAW_SIZES[idx].label}`);
-        }
-      } else if (id === 'app-settings') {
-        state.activeApp = state.activeApp === 'settings' ? 'home' : 'settings';
-      } else if (id === 'sharp-1') applySharpness(1.0);
-      else if (id === 'sharp-15') applySharpness(1.25);
-      else if (id === 'sharp-2') applySharpness(2.0);
-      else if (id === 'set-cam') { flipCamera(); }
-      else if (id === 'set-mirror') {
-        state.mirror = !state.mirror;
-        el.camBg.classList.toggle('mirrored', state.mirror);
-        showToast(state.mirror ? 'Đã bật lật gương camera' : 'Đã tắt lật gương camera');
-      } else if (id === 'set-grid') {
-        toggleArGrid();
-      } else if (id === 'set-hands') {
-        state.maxHands = state.maxHands === 1 ? 2 : 1;
-        if (handLandmarker && handLandmarker.setOptions) {
-          try { handLandmarker.setOptions({ numHands: state.maxHands }); } catch (_) {}
-        }
-        showToast(`Theo dõi tay AI: ${state.maxHands} tay`);
-      } else if (id === 'set-skel') {
-        state.showSkeleton = !state.showSkeleton;
-        showToast(state.showSkeleton ? 'Đã bật khung xương tay' : 'Đã tắt khung xương tay');
-      } else if (id === 'music-toggle') toggleAmbientMusic();
-      else if (id === 'act-orb') {
-        state.showDepthOrb = !state.showDepthOrb;
-        depthOrb.visible = state.showDepthOrb;
-        depthOrbShadow.visible = state.showDepthOrb;
-        depthOrbStem.visible = state.showDepthOrb;
-        if (state.showDepthOrb) depthOrb.position.set(1.55, 0.25, -2.5);
-        showToast(state.showDepthOrb ? 'Đã hiện quả cầu test độ sâu Z' : 'Đã ẩn quả cầu test độ sâu');
-      } else if (id === 'act-fs') {
-        toggleFullscreen();
-      } else if (id === 'act-recenter') {
-        recenterUI();
-      }
-      redrawWindow();
-    }
-
-    // Optional single depth test orb (hidden by default so scene starts completely clean!)
-    // === 3D Volumetric Air Drawing (Apple Vision Pro Style Cylinders + Spheres) ===
-    const DRAW_COLORS = [
-      { hex: '#f8fafc', name: 'Trắng' },
-      { hex: '#1e293b', name: 'Đen' },
-      { hex: '#ef4444', name: 'Đỏ' },
-      { hex: '#f97316', name: 'Cam' },
-      { hex: '#facc15', name: 'Vàng' },
-      { hex: '#22c55e', name: 'Xanh lá' },
-      { hex: '#06b6d4', name: 'Xanh ngọc' },
-      { hex: '#3b82f6', name: 'Xanh dương' },
-      { hex: '#a855f7', name: 'Tím' },
-      { hex: '#ec4899', name: 'Hồng' },
-      { hex: '#a16207', name: 'Nâu' },
-      { hex: '#94a3b8', name: 'Xám' },
-    ];
-    const DRAW_SIZES = [
-      { id: 'xs', label: 'Mảnh', radius: 0.012 },
-      { id: 'sm', label: 'Vừa', radius: 0.025 },
-      { id: 'md', label: 'Đậm', radius: 0.044 },
-      { id: 'lg', label: 'Dày', radius: 0.072 },
-    ];
-    state.drawColor = '#3b82f6';
-
-    const strokes3D = [];
-    let activeStroke = null;
-    let drawGroup = null;
-    let sharedSphereGeo = null;
-    let sharedCylGeo = null;
-    const _upAxis = new THREE.Vector3(0, 1, 0);
-    const _segDir = new THREE.Vector3();
-    const _midPt = new THREE.Vector3();
-
-    function ensureDrawGroup() {
-      if (!drawGroup) {
-        drawGroup = new THREE.Group();
-        scene.add(drawGroup);
-      }
-      if (!sharedSphereGeo) sharedSphereGeo = new THREE.SphereGeometry(1, 12, 10);
-      if (!sharedCylGeo) sharedCylGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 1, false);
-      return drawGroup;
-    }
-
-    function createStrokeMaterial(hex) {
-      const col = new THREE.Color(hex);
-      const isDark = hex === '#1e293b';
-      return new THREE.MeshStandardMaterial({
-        color: col,
-        emissive: col,
-        emissiveIntensity: isDark ? 0.06 : 0.32,
-        roughness: isDark ? 0.45 : 0.24,
-        metalness: isDark ? 0.2 : 0.12,
-      });
-    }
-
-    function addJointSphere(stroke, pt) {
-      const sp = new THREE.Mesh(sharedSphereGeo, stroke.mat);
-      sp.position.copy(pt);
-      sp.scale.setScalar(stroke.radius);
-      stroke.group.add(sp);
-    }
-
-    function addSegmentCylinder(stroke, a, b) {
-      _segDir.subVectors(b, a);
-      const dist = _segDir.length();
-      if (dist < 0.001) return;
-      _midPt.addVectors(a, b).multiplyScalar(0.5);
-      const cyl = new THREE.Mesh(sharedCylGeo, stroke.mat);
-      cyl.position.copy(_midPt);
-      cyl.scale.set(stroke.radius, dist, stroke.radius);
-      cyl.quaternion.setFromUnitVectors(_upAxis, _segDir.normalize());
-      stroke.group.add(cyl);
-    }
-
-    function startStroke3D(worldPt) {
-      ensureDrawGroup();
-      const radius = (DRAW_SIZES[state.drawSizeIdx] || DRAW_SIZES[1]).radius;
-      const mat = createStrokeMaterial(state.drawColor);
       const group = new THREE.Group();
-      drawGroup.add(group);
-      const p0 = worldPt.clone();
-      activeStroke = { group, mat, radius, lastPt: p0 };
-      addJointSphere(activeStroke, p0);
-      strokes3D.push(activeStroke);
-      state.strokeCount = strokes3D.length;
-    }
-
-    function appendStroke3D(worldPt) {
-      if (!activeStroke) return;
-      const minStep = Math.max(0.014, activeStroke.radius * 0.55);
-      if (activeStroke.lastPt.distanceTo(worldPt) < minStep) return;
-      const pNext = worldPt.clone();
-      addSegmentCylinder(activeStroke, activeStroke.lastPt, pNext);
-      addJointSphere(activeStroke, pNext);
-      activeStroke.lastPt.copy(pNext);
-    }
-
-    function endStroke3D() {
-      if (activeStroke) {
-        activeStroke = null;
-        redrawWindow();
-      }
-    }
-
-    function undoStroke3D() {
-      if (strokes3D.length === 0) return;
-      const st = strokes3D.pop();
-      st.mat.dispose();
-      if (drawGroup) drawGroup.remove(st.group);
-      state.strokeCount = strokes3D.length;
-      showToast('Đã hoàn tác 1 nét vẽ 3D');
-    }
-
-    function clearStrokes3D() {
-      while (strokes3D.length > 0) {
-        const st = strokes3D.pop();
-        st.mat.dispose();
-        if (drawGroup) drawGroup.remove(st.group);
-      }
-      activeStroke = null;
-      state.strokeCount = 0;
-      showToast('Đã xóa toàn bộ tranh 3D');
-    }
-
-    function buildOptionalDepthOrb() {
-      const geo = new THREE.IcosahedronGeometry(0.28, 2);
-      const mat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.35, roughness: 0.25, metalness: 0.6 });
-      depthOrb = new THREE.Mesh(geo, mat);
-      depthOrb.position.set(1.55, 0.25, -2.5);
-      depthOrb.visible = false;
-      depthOrb.userData = { kind: 'grab-handle', target: depthOrb, label: 'Quả cầu Z' };
-      scene.add(depthOrb);
-      spatialHitTargets.push(depthOrb);
-
-      depthOrbShadow = new THREE.Mesh(
-        new THREE.CircleGeometry(0.26, 20),
-        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.32, depthWrite: false })
-      );
-      depthOrbShadow.rotation.x = -Math.PI / 2;
-      depthOrbShadow.visible = false;
-      scene.add(depthOrbShadow);
-
-      depthOrbStem = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-        new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4 })
-      );
-      depthOrbStem.visible = false;
-      scene.add(depthOrbStem);
-    }
-
-    const dragPtTmp = new THREE.Vector3();
-    function applySafeDragTransform(target, desiredPos) {
-      // Clamp distance from camera (1.1m - 6.0m) & comfortable vertical height (-1.2m - 2.6m)
-      dragPtTmp.subVectors(desiredPos, camera.position);
-      const dist = dragPtTmp.length();
-      if (dist < 1.1) dragPtTmp.setLength(1.1);
-      else if (dist > 6.0) dragPtTmp.setLength(6.0);
-      target.position.copy(camera.position).add(dragPtTmp);
-      target.position.y = THREE.MathUtils.clamp(target.position.y, -1.2, 2.6);
-
-      if (target !== depthOrb) {
-        // Keep horizon level while gently facing the player (zero upside-down flip!)
-        target.lookAt(camera.position.x, target.position.y, camera.position.z);
-        if (target === dockGroup) target.rotateX(-0.16);
-        else if (target === kbGroup) target.rotateX(-0.22);
-      }
-    }
-
-    function setGrabVisual(target, active) {
-      if (!target || !target.userData || !target.userData.grabBar) return;
-      const bar = target.userData.grabBar;
-      bar.material.color.setHex(active ? 0x34d399 : 0xf8fafc);
-      bar.material.opacity = active ? 0.95 : 0.65;
-    }
-
-    function recenterUI() {
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-      forward.y = 0;
-      if (forward.lengthSq() < 0.001) forward.set(0, 0, -1);
-      forward.normalize();
-
-      dockGroup.position.copy(camera.position).addScaledVector(forward, 2.1);
-      dockGroup.position.y = camera.position.y - 0.52;
-      dockGroup.lookAt(camera.position.x, dockGroup.position.y, camera.position.z);
-      dockGroup.rotateX(-0.16);
-
-      winGroup.position.copy(camera.position).addScaledVector(forward, 2.75);
-      winGroup.position.y = camera.position.y + 0.58;
-      winGroup.lookAt(camera.position.x, winGroup.position.y, camera.position.z);
-      if (kbOpen && kbGroup) positionKeyboardNearCamera();
-
-      playClick(540);
-      showToast('Đã đưa Dock & Cửa sổ 3D về trước mặt');
-    }
-
-    // =========================================================================
-    // Hand Tracking Skeleton Rigs (0.75m - 6.5m depth range)
-    // =========================================================================
-    function createHandRig(accentColor) {
-      const group = new THREE.Group();
+      group.add(lines, points);
       group.visible = false;
-      const jointGeo = new THREE.SphereGeometry(0.032, 4, 3);
-      const tipGeo = new THREE.SphereGeometry(0.044, 5, 4);
-      const jointMat = new THREE.MeshBasicMaterial({ color: accentColor });
-      const tipMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-      const boneGeo = new THREE.CylinderGeometry(0.013, 0.013, 1, 4);
-      const boneMat = new THREE.MeshBasicMaterial({ color: accentColor, transparent: true, opacity: 0.78 });
+      camera.add(group); // Bàn tay đi theo camera trong VR
 
-      const joints = [];
-      for (let i = 0; i < 21; i++) {
-        const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
-        const m = new THREE.Mesh(isTip ? tipGeo : jointGeo, isTip ? tipMat : jointMat);
-        group.add(m);
-        joints.push(m);
-      }
-      const bones = HAND_CONNECTIONS.map(() => {
-        const b = new THREE.Mesh(boneGeo, boneMat);
-        group.add(b);
-        return b;
-      });
-      scene.add(group);
-
-      const pinchRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.05, 0.072, 12),
-        new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
-      );
-      pinchRing.visible = false;
-      scene.add(pinchRing);
-
-      return {
-        group, joints, bones, pinchRing,
-        smoothPos: Array.from({ length: 21 }, () => new THREE.Vector3()),
-        initialized: false,
-        pinching: false,
-        pinchWorld: new THREE.Vector3(),
-        palmZ: 0,
-        grabTarget: null,
-        grabOffset: new THREE.Vector3(),
-        lastSeenTs: 0
-      };
+      handVisuals.push({ group, linePos, lineGeo, lineMat, ptsPos, ptsGeo, ptsMat });
     }
 
-    function getCoverScreenCoords(lm) {
-      const mx = state.mirror ? (1 - lm.x) : lm.x;
-      const my = lm.y;
-      const vw = el.trackVideo.videoWidth || 480;
-      const vh = el.trackVideo.videoHeight || 360;
-      const videoAspect = vw / vh;
-      const viewAspect = window.innerWidth / Math.max(1, window.innerHeight);
-      let sx = mx, sy = my;
-      if (viewAspect > videoAspect) sy = (my - 0.5) * (viewAspect / videoAspect) + 0.5;
-      else sx = (mx - 0.5) * (videoAspect / viewAspect) + 0.5;
-      return { sx, sy };
-    }
-
-    function landmarkToWorld(lm, depthOffset, out) {
-      const { sx, sy } = getCoverScreenCoords(lm);
-      const ndcX = sx * 2 - 1;
-      const ndcY = -(sy * 2 - 1);
-      const dist = THREE.MathUtils.clamp(2.55 - depthOffset * 1.05, 0.75, 6.5);
-      const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) * dist;
-      const halfW = halfH * camera.aspect;
-      camLocalPt.set(ndcX * halfW, ndcY * halfH, -dist);
-      out.copy(camLocalPt).applyMatrix4(camera.matrixWorld);
-      return out;
-    }
-
-    const uiRaycaster = new THREE.Raycaster();
-    function updateHandRig(rigIndex, landmarks, now) {
-      const rig = handRigs[rigIndex];
-      if (!landmarks) {
-        if (rig.initialized && now - rig.lastSeenTs < 220) {
-          return; // Keep hand steady across brief 1-3 frame AI drops
-        }
-        rig.group.visible = false;
-        rig.pinchRing.visible = false;
-        rig.initialized = false;
-        rig.pinching = false;
-        rig.grabTarget = null;
-        return;
-      }
-      rig.lastSeenTs = now;
-
-      const alpha = rig.initialized ? 0.48 : 1.0;
-      rig.initialized = true;
-      const normPalm = Math.hypot(landmarks[9].x - landmarks[0].x, landmarks[9].y - landmarks[0].y) || 0.16;
-      const palmZShift = THREE.MathUtils.clamp((normPalm - 0.17) * 14.5, -4.0, 2.0);
-      rig.palmZ = rig.palmZ * 0.65 + palmZShift * 0.35;
-
-      for (let i = 0; i < 21; i++) {
-        landmarkToWorld(landmarks[i], -landmarks[i].z * (normPalm * 15.0) + rig.palmZ, tmpV1);
-        rig.smoothPos[i].lerp(tmpV1, alpha);
-        rig.joints[i].position.copy(rig.smoothPos[i]);
-      }
-
-      const worldPalm = rig.smoothPos[0].distanceTo(rig.smoothPos[9]) || 0.55;
-      const thickness = THREE.MathUtils.clamp(worldPalm / 0.62, 0.55, 1.9);
-      for (let i = 0; i < 21; i++) rig.joints[i].scale.setScalar(thickness);
-
-      rig.group.visible = state.showSkeleton;
-      if (state.showSkeleton) {
-        for (let i = 0; i < HAND_CONNECTIONS.length; i++) {
-          const [a, b] = HAND_CONNECTIONS[i];
-          tmpV1.addVectors(rig.smoothPos[a], rig.smoothPos[b]).multiplyScalar(0.5);
-          tmpDir.subVectors(rig.smoothPos[b], rig.smoothPos[a]);
-          const len = tmpDir.length();
-          rig.bones[i].position.copy(tmpV1);
-          rig.bones[i].scale.set(thickness, Math.max(0.001, len), thickness);
-          if (len > 0.0001) {
-            tmpQuat.setFromUnitVectors(UP, tmpDir.normalize());
-            rig.bones[i].quaternion.copy(tmpQuat);
-          }
-        }
-      }
-
-      const thumb = rig.smoothPos[4];
-      const index = rig.smoothPos[8];
-      const pinchRatio = thumb.distanceTo(index) / Math.max(0.05, worldPalm);
-      const wasPinching = rig.pinching;
-      rig.pinching = pinchRatio < (wasPinching ? 0.36 : 0.24);
-
-      rig.pinchWorld.addVectors(thumb, index).multiplyScalar(0.5);
-      rig.pinchRing.visible = true;
-      rig.pinchRing.position.copy(rig.pinchWorld);
-      rig.pinchRing.lookAt(camera.position);
-      rig.pinchRing.scale.setScalar(thickness * (rig.pinching ? 0.72 : 1.0));
-      rig.pinchRing.material.color.setHex(rig.pinching ? 0x34d399 : 0x38bdf8);
-
-      // Raycast from camera through pinch cursor onto 3D Spatial OS panels & handles!
-      tmpDir.subVectors(rig.pinchWorld, camera.position).normalize();
-      uiRaycaster.set(camera.position, tmpDir);
-      const hits = uiRaycaster.intersectObjects(spatialHitTargets, false);
-
-      let newDockHover = null, newWinHover = null, newKbHover = null;
-      if (hits.length > 0) {
-        const hit = hits[0];
-        const kind = hit.object.userData.kind;
-        if (kind === 'dock-panel') newDockHover = hitDockButton(hit.uv);
-        else if (kind === 'win-panel') newWinHover = hitWindowButton(hit.uv);
-        else if (kind === 'kb-panel') newKbHover = hitKeyboardKey(hit.uv);
-
-        if (rig.pinching && !wasPinching && now > state.gestureCooldown && !ptr.grabTarget) {
-          if (kind === 'grab-handle') {
-            rig.grabTarget = hit.object.userData.target;
-            rig.grabOffset.subVectors(rig.grabTarget.position, rig.pinchWorld);
-            setGrabVisual(rig.grabTarget, true);
-            playClick(580);
-          } else if (kind === 'dock-panel' && newDockHover) {
-            triggerDockButton(newDockHover);
-            state.gestureCooldown = now + 260;
-          } else if (kind === 'win-panel' && newWinHover) {
-            triggerWindowButton(newWinHover);
-            state.gestureCooldown = now + 260;
-          } else if (kind === 'kb-panel' && newKbHover) {
-            triggerKeyboardKey(newKbHover);
-            state.gestureCooldown = now + 210;
-          }
-        }
-      }
-
-      if (newDockHover !== dockHoverId) { dockHoverId = newDockHover; redrawDock(); }
-      if (newWinHover !== winHoverId) { winHoverId = newWinHover; redrawWindow(); }
-      if (newKbHover !== kbHoverId) { kbHoverId = newKbHover; redrawKeyboard(); }
-
-      if (state.drawMode && !rig.grabTarget && hits.length === 0) {
-        if (rig.pinching && !wasPinching) startStroke3D(rig.pinchWorld);
-        else if (rig.pinching && activeStroke) appendStroke3D(rig.pinchWorld);
-      }
-      if (!rig.pinching && wasPinching) {
-        if (activeStroke) endStroke3D();
-        if (rig.grabTarget) {
-          setGrabVisual(rig.grabTarget, false);
-          rig.grabTarget = null;
-        }
-      }
-      if (rig.grabTarget) {
-        tmpV2.addVectors(rig.pinchWorld, rig.grabOffset);
-        tmpV1.copy(rig.grabTarget.position).lerp(tmpV2, 0.38);
-        applySafeDragTransform(rig.grabTarget, tmpV1);
-      }
-    }
-
-    // =========================================================================
-    // Camera, MediaPipe & Gyroscope (Single Clean Sensor Source!)
-    // =========================================================================
-    let handLandmarker = null, videoStream = null, currentLandmarks = [];
-
-    async function loadHandModel() {
-      if (handLandmarker) return true;
-      showToast('Đang tải AI Hand Tracking...');
-      try {
-        const mod = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
-        const wasm = await mod.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-        const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task';
-        try {
-          handLandmarker = await mod.HandLandmarker.createFromOptions(wasm, {
-            baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
-            runningMode: 'VIDEO',
-            numHands: state.maxHands,
-            minHandDetectionConfidence: 0.45,
-            minHandPresenceConfidence: 0.40,
-            minTrackingConfidence: 0.35
-          });
-          state.aiDelegate = 'GPU';
-        } catch (e) {
-          handLandmarker = await mod.HandLandmarker.createFromOptions(wasm, {
-            baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
-            runningMode: 'VIDEO',
-            numHands: state.maxHands
-          });
-          state.aiDelegate = 'CPU';
-        }
-        state.modelReady = true;
-        return true;
-      } catch (err) {
-        el.errorBox.textContent = 'Không tải được mô hình Hand Tracking. Kiểm tra mạng hoặc thử vào bằng chuột.';
-        el.errorBox.classList.remove('hidden');
-        return false;
-      }
-    }
-
-    async function startCamera() {
-      ensureAudio();
-      el.errorBox.classList.add('hidden');
-      try {
-        videoStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: state.facingMode }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 60 } },
-          audio: false
-        });
-        el.trackVideo.srcObject = videoStream;
-        el.camBg.srcObject = videoStream;
-        await el.trackVideo.play();
-        await el.camBg.play();
-        state.camRunning = true;
-        updateArVisibility();
-        const ok = await loadHandModel();
-        if (ok) {
-          enterWorkspace();
-          showToast('Sẵn sàng! Chụm tay để bấm Dock 3D');
-        }
-      } catch (err) {
-        el.errorBox.textContent = err.name === 'NotAllowedError'
-          ? 'Chưa cấp quyền camera. Hãy cho phép camera hoặc bấm "Vào bằng Chuột / Chạm".'
-          : `Không mở được camera: ${err.message}`;
-        el.errorBox.classList.remove('hidden');
-      }
-      redrawDock();
-    }
-
-    function stopCamera() {
-      if (videoStream) { videoStream.getTracks().forEach(t => t.stop()); videoStream = null; }
-      el.trackVideo.srcObject = null;
-      el.camBg.srcObject = null;
-      state.camRunning = false;
-      currentLandmarks = [];
-      state.handsCount = 0;
-      updateArVisibility();
-      handRigs.forEach(r => { r.group.visible = false; r.pinchRing.visible = false; r.grabTarget = null; });
-      redrawDock();
-    }
-
-    async function flipCamera() {
-      state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
-      state.mirror = state.facingMode === 'user';
-      el.camBg.classList.toggle('mirrored', state.mirror);
-      if (state.camRunning) {
-        if (videoStream) { videoStream.getTracks().forEach(t => t.stop()); videoStream = null; }
-        try {
-          videoStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: state.facingMode }, width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 60 } },
-            audio: false
-          });
-          el.trackVideo.srcObject = videoStream;
-          el.camBg.srcObject = videoStream;
-          await el.trackVideo.play();
-          await el.camBg.play();
-          showToast(state.facingMode === 'user' ? 'Đã chuyển sang Camera trước' : 'Đã chuyển sang Camera sau');
-        } catch (e) {
-          showToast('Không mở được ống kính còn lại');
-        }
-      } else {
-        showToast(state.facingMode === 'user' ? 'Sẽ mở Camera trước' : 'Sẽ mở Camera sau');
-      }
-      redrawDock();
-    }
-
-    function updateArVisibility() {
-      const showCam = state.arMode && state.camRunning;
-      envSolidObjects.forEach(o => { o.visible = !showCam; });
-      el.camBg.classList.toggle('visible', showCam);
-      if (showCam) {
-        scene.background = null;
-        scene.fog = null;
-        gridHelper.material.opacity = 0.36;
-      } else {
-        scene.background = new THREE.Color(0x091124);
-        scene.fog = new THREE.FogExp2(0x0b152c, 0.042);
-        gridHelper.material.opacity = 0.28;
-      }
-    }
-
-    // Gyroscope 360° (single event source + slerp smoothing -> zero 1-2s jumping bug!)
-    const deviceQuat = new THREE.Quaternion();
-    const devEuler = new THREE.Euler();
-    const qCamFix = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
-    const qScreen = new THREE.Quaternion();
+    // --- 4. Cảm biến xoay điện thoại (DeviceOrientation -> Quaternion) ---
+    const zee = new THREE.Vector3(0, 0, 1);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2); // Xoay -90° quanh X
+    const q0 = new THREE.Quaternion();
     const qYaw = new THREE.Quaternion();
-    const Z_AXIS = new THREE.Vector3(0, 0, 1);
-    const fwd = new THREE.Vector3();
-    let yawOffset = null, gyroReady = false, gyroWatchdog = null;
+    const euler = new THREE.Euler();
 
     function onDeviceOrientation(e) {
-      if (!state.gyroEnabled) return;
-      if (e.alpha == null && e.beta == null && e.gamma == null) return;
-      const d = THREE.MathUtils.degToRad;
-      const orient = d((screen.orientation && screen.orientation.angle) || window.orientation || 0);
-      devEuler.set(d(e.beta || 0), d(e.alpha || 0), -d(e.gamma || 0), 'YXZ');
-      deviceQuat.setFromEuler(devEuler).multiply(qCamFix).multiply(qScreen.setFromAxisAngle(Z_AXIS, -orient));
-      fwd.set(0, 0, -1).applyQuaternion(deviceQuat);
-      const heading = Math.atan2(-fwd.x, -fwd.z);
-      if (yawOffset === null) yawOffset = -heading;
-      deviceQuat.premultiply(qYaw.setFromAxisAngle(UP, yawOffset));
-      state.yaw = heading + yawOffset;
-      if (!gyroReady) {
-        gyroReady = true;
-        camera.quaternion.copy(deviceQuat);
-        clearTimeout(gyroWatchdog);
-        redrawDock();
-        showToast('Đã bật xoay 360° theo cảm biến');
+      if (e.alpha == null) return;
+      state.devOrient.alpha = e.alpha;
+      state.devOrient.beta = e.beta || 0;
+      state.devOrient.gamma = e.gamma || 0;
+      if (!state.gyroActive) {
+        state.gyroActive = true;
+        ui.sensor.textContent = "Gyro OK";
+        ui.sensor.className = "ok";
       }
     }
 
-    function disableGyro(msg) {
-      clearTimeout(gyroWatchdog);
-      state.gyroEnabled = false;
-      gyroReady = false;
-      window.removeEventListener('deviceorientation', onDeviceOrientation);
-      window.removeEventListener('deviceorientationabsolute', onDeviceOrientation);
-      state.pitch = 0;
-      redrawDock();
-      if (msg) showToast(msg);
+    function updateScreenAngle() {
+      const ang = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+      state.screenAngle = THREE.MathUtils.degToRad(ang);
     }
+    window.addEventListener("orientationchange", updateScreenAngle);
+    updateScreenAngle();
 
-    async function enableGyro() {
-      if (state.gyroEnabled) return;
+    async function enableSensors() {
+      if (!isMobile) return;
       try {
-        if (typeof DeviceOrientationEvent === 'undefined') {
-          showToast('Trình duyệt không hỗ trợ con quay');
-          return;
-        }
-        if (typeof DeviceOrientationEvent.requestPermission === 'function') {
-          if (await DeviceOrientationEvent.requestPermission() !== 'granted') {
-            showToast('Chưa cấp quyền cảm biến chuyển động');
+        if (typeof DeviceOrientationEvent !== "undefined" &&
+            typeof DeviceOrientationEvent.requestPermission === "function") {
+          const res = await DeviceOrientationEvent.requestPermission();
+          if (res !== "granted") {
+            ui.sensor.textContent = "Bị từ chối";
+            ui.sensor.className = "err";
             return;
           }
         }
-        yawOffset = null;
-        gyroReady = false;
-        state.gyroEnabled = true;
-        window.addEventListener('deviceorientation', onDeviceOrientation);
-        clearTimeout(gyroWatchdog);
-        gyroWatchdog = setTimeout(() => {
-          if (state.gyroEnabled && !gyroReady) {
-            window.removeEventListener('deviceorientation', onDeviceOrientation);
-            window.addEventListener('deviceorientationabsolute', onDeviceOrientation);
-            gyroWatchdog = setTimeout(() => {
-              if (state.gyroEnabled && !gyroReady) disableGyro('Không nhận được cảm biến — kéo màn hình để xoay 360°');
-            }, 1400);
-          }
-        }, 900);
-        redrawDock();
-      } catch (e) {
-        disableGyro('Không bật được con quay');
+        window.addEventListener("deviceorientation", onDeviceOrientation, true);
+        ui.sensor.textContent = "Đang nghe...";
+      } catch (err) {
+        console.warn("Lỗi cảm biến:", err);
+        ui.sensor.textContent = "Không có Gyro";
+        ui.sensor.className = "warn";
       }
     }
 
-    async function toggleFullscreen() {
-      const docEl = document.documentElement;
-      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-      try {
-        if (!isFs) {
-          if (docEl.requestFullscreen) await docEl.requestFullscreen({ navigationUI: 'hide' });
-          else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
-        } else {
-          if (document.exitFullscreen) await document.exitFullscreen();
-          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        }
-      } catch (e) {
-        showToast('Không bật được toàn màn hình trên trình duyệt này');
-      }
-      setTimeout(onResize, 150);
-    }
+    function updateCameraRotation() {
+      if (isMobile && state.gyroActive) {
+        const alpha = THREE.MathUtils.degToRad(state.devOrient.alpha) - state.yawOffset;
+        const beta = THREE.MathUtils.degToRad(state.devOrient.beta);
+        const gamma = THREE.MathUtils.degToRad(state.devOrient.gamma);
 
-    // =========================================================================
-    // Touch / Mouse 3D UI Interaction + 360° Drag Look + Grab Depth
-    // =========================================================================
-    const DRAG_THRESHOLD_PX = 10;
-    const ptr = {
-      down: false, looking: false, dragging: false,
-      startX: 0, startY: 0, lastX: 0, lastY: 0,
-      grabTarget: null, grabDist: 2.2,
-      grabOffset: new THREE.Vector3(),
-      pendingKind: null, pendingBtnId: null,
-      world: new THREE.Vector3()
-    };
-    const mouseRay = new THREE.Raycaster();
-    const mouseNdc = new THREE.Vector2();
-
-    function setNdc(e) {
-      if (!camera) return false;
-      mouseNdc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
-      mouseRay.setFromCamera(mouseNdc, camera);
-      return true;
-    }
-
-    el.threeContainer.addEventListener('pointerdown', (e) => {
-      ensureAudio();
-      ptr.down = true;
-      ptr.dragging = false;
-      ptr.looking = false;
-      ptr.grabTarget = null;
-      ptr.pendingKind = null;
-      ptr.pendingBtnId = null;
-      ptr.startX = e.clientX;
-      ptr.startY = e.clientY;
-      ptr.lastX = e.clientX;
-      ptr.lastY = e.clientY;
-      if (!setNdc(e)) return;
-
-      const hits = mouseRay.intersectObjects(spatialHitTargets, false);
-      if (hits.length > 0) {
-        const hit = hits[0];
-        const kind = hit.object.userData.kind;
-        const target = kind === 'grab-handle'
-          ? hit.object.userData.target
-          : (kind === 'dock-panel' ? dockGroup : (kind === 'win-panel' ? winGroup : (kind === 'kb-panel' ? kbGroup : null)));
-
-        if (target) {
-          ptr.grabTarget = target;
-          ptr.grabDist = THREE.MathUtils.clamp(hit.distance, 1.1, 6.0);
-          // Preserve exact offset from panel center -> ZERO jump on grab!
-          ptr.grabOffset.subVectors(target.position, hit.point);
-
-          if (kind === 'grab-handle') {
-            ptr.dragging = true;
-            setGrabVisual(target, true);
-            playClick(560);
-          } else {
-            ptr.pendingKind = kind;
-            ptr.pendingBtnId = kind === 'dock-panel' ? hitDockButton(hit.uv) : (kind === 'win-panel' ? hitWindowButton(hit.uv) : hitKeyboardKey(hit.uv));
-          }
-          return;
-        }
-      }
-      if (state.drawMode) {
-        ptr.world.copy(mouseRay.ray.origin).addScaledVector(mouseRay.ray.direction, 2.25);
-        startStroke3D(ptr.world);
-        return;
-      }
-      ptr.looking = true;
-    });
-
-    window.addEventListener('pointermove', (e) => {
-      if (!setNdc(e)) return;
-      if (ptr.down && ptr.grabTarget) {
-        const moved = Math.hypot(e.clientX - ptr.startX, e.clientY - ptr.startY);
-        if (!ptr.dragging && moved >= DRAG_THRESHOLD_PX) {
-          ptr.dragging = true;
-          ptr.pendingBtnId = null; // cancel click cleanly when dragging!
-          setGrabVisual(ptr.grabTarget, true);
-          playClick(520);
-        }
-        if (ptr.dragging) {
-          ptr.world.copy(mouseRay.ray.origin).addScaledVector(mouseRay.ray.direction, ptr.grabDist).add(ptr.grabOffset);
-          tmpV1.copy(ptr.grabTarget.position).lerp(ptr.world, 0.52);
-          applySafeDragTransform(ptr.grabTarget, tmpV1);
-        }
-        return;
-      }
-      if (ptr.down && state.drawMode && activeStroke && !ptr.grabTarget) {
-        ptr.world.copy(mouseRay.ray.origin).addScaledVector(mouseRay.ray.direction, 2.25);
-        appendStroke3D(ptr.world);
-        return;
-      }
-      if (ptr.down && ptr.looking && !state.gyroEnabled) {
-        state.yaw -= (e.clientX - ptr.lastX) * 0.0055;
-        state.pitch = THREE.MathUtils.clamp(state.pitch - (e.clientY - ptr.lastY) * 0.0045, -1.1, 1.1);
-        ptr.lastX = e.clientX;
-        ptr.lastY = e.clientY;
-        return;
-      }
-      // Subtle hover highlight on desktop
-      if (!ptr.down) {
-        const hits = mouseRay.intersectObjects(spatialHitTargets, false);
-        let nd = null, nw = null, nk = null;
-        if (hits.length > 0) {
-          const kind = hits[0].object.userData.kind;
-          if (kind === 'dock-panel') nd = hitDockButton(hits[0].uv);
-          else if (kind === 'win-panel') nw = hitWindowButton(hits[0].uv);
-          else if (kind === 'kb-panel') nk = hitKeyboardKey(hits[0].uv);
-        }
-        if (nd !== dockHoverId) { dockHoverId = nd; redrawDock(); }
-        if (nw !== winHoverId) { winHoverId = nw; redrawWindow(); }
-        if (nk !== kbHoverId) { kbHoverId = nk; redrawKeyboard(); }
-      }
-    });
-
-    function endPointer() {
-      if (ptr.down && !ptr.dragging && ptr.pendingBtnId) {
-        if (ptr.pendingKind === 'dock-panel') triggerDockButton(ptr.pendingBtnId);
-        else if (ptr.pendingKind === 'win-panel') triggerWindowButton(ptr.pendingBtnId);
-        else if (ptr.pendingKind === 'kb-panel') triggerKeyboardKey(ptr.pendingBtnId);
-      }
-      if (activeStroke) endStroke3D();
-      if (ptr.grabTarget) setGrabVisual(ptr.grabTarget, false);
-      ptr.down = false;
-      ptr.dragging = false;
-      ptr.looking = false;
-      ptr.grabTarget = null;
-      ptr.pendingKind = null;
-      ptr.pendingBtnId = null;
-    }
-    window.addEventListener('pointerup', endPointer);
-    window.addEventListener('pointercancel', endPointer);
-
-    // Keyboard WASD movement + R recenter + H skeleton toggle
-    const keys = { w: false, a: false, s: false, d: false };
-    window.addEventListener('keydown', (e) => {
-      const k = e.key.toLowerCase();
-      if (k === 'w' || k === 'arrowup') keys.w = true;
-      else if (k === 'a' || k === 'arrowleft') keys.a = true;
-      else if (k === 's' || k === 'arrowdown') keys.s = true;
-      else if (k === 'd' || k === 'arrowright') keys.d = true;
-      else if (k === 'r') recenterUI();
-      else if (k === 'h') { state.showSkeleton = !state.showSkeleton; redrawDock(); }
-    });
-    window.addEventListener('keyup', (e) => {
-      const k = e.key.toLowerCase();
-      if (k === 'w' || k === 'arrowup') keys.w = false;
-      else if (k === 'a' || k === 'arrowleft') keys.a = false;
-      else if (k === 's' || k === 'arrowdown') keys.s = false;
-      else if (k === 'd' || k === 'arrowright') keys.d = false;
-    });
-
-    window.addEventListener('wheel', (e) => {
-      if (ptr.down && ptr.grabTarget) {
-        ptr.dragging = true;
-        ptr.pendingBtnId = null;
-        ptr.grabDist = THREE.MathUtils.clamp(ptr.grabDist + (e.deltaY > 0 ? 0.35 : -0.35), 1.1, 6.0);
-        ptr.world.copy(mouseRay.ray.origin).addScaledVector(mouseRay.ray.direction, ptr.grabDist).add(ptr.grabOffset);
-        applySafeDragTransform(ptr.grabTarget, ptr.world);
-        showToast(`Khoảng cách: ${ptr.grabTarget.position.distanceTo(camera.position).toFixed(2)} m`, 700);
-        return;
-      }
-      const dir = new THREE.Vector3(0, 0, e.deltaY > 0 ? 1 : -1).applyAxisAngle(UP, state.yaw);
-      camera.position.addScaledVector(dir, 0.35);
-      const r = Math.hypot(camera.position.x, camera.position.z);
-      if (r > 7.5) { camera.position.x *= 7.5 / r; camera.position.z *= 7.5 / r; }
-    }, { passive: true });
-
-    // =========================================================================
-    // Main Render Loop (40-60 FPS Optimized)
-    // =========================================================================
-    const aiCanvas = document.createElement('canvas');
-    aiCanvas.width = 256;
-    aiCanvas.height = 192;
-    const aiCtx = aiCanvas.getContext('2d', { alpha: false, desynchronized: true });
-
-    let frameCount = 0, fpsTs = performance.now(), prevTs = performance.now(), lastAiRunTs = 0, lastWinTick = 0;
-
-    function loop(now) {
-      requestAnimationFrame(loop);
-      const dt = Math.min((now - prevTs) / 1000, 0.05);
-      prevTs = now;
-
-      // 1. Hand Tracking (decoupled low-res canvas)
-      if (state.camRunning && state.modelReady && handLandmarker && el.trackVideo.readyState >= 2) {
-        const minGap = state.aiMs > 30 ? Math.min(state.aiMs * 1.1, 85) : 16;
-        const vt = el.trackVideo.currentTime;
-        if (vt !== state.lastVideoTime && now - lastAiRunTs >= minGap) {
-          state.lastVideoTime = vt;
-          lastAiRunTs = now;
-          const vw = el.trackVideo.videoWidth || 4, vh = el.trackVideo.videoHeight || 3;
-          const k = state.aiWidth / Math.max(vw, vh);
-          const aw = Math.round(vw * k), ah = Math.round(vh * k);
-          if (aiCanvas.width !== aw || aiCanvas.height !== ah) { aiCanvas.width = aw; aiCanvas.height = ah; }
-          aiCtx.drawImage(el.trackVideo, 0, 0, aw, ah);
-          const t0 = performance.now();
-          const res = handLandmarker.detectForVideo(aiCanvas, now);
-          state.aiMs = performance.now() - t0;
-          currentLandmarks = res.landmarks || [];
-          state.handsCount = currentLandmarks.length;
-        }
-      }
-
-      // 2. Camera movement + orientation BEFORE hand rigs
-      const speed = 3.2 * dt;
-      if (keys.w || keys.s || keys.a || keys.d) {
-        const fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw);
-        const rx = Math.cos(state.yaw), rz = -Math.sin(state.yaw);
-        if (keys.w) { camera.position.x += fx * speed; camera.position.z += fz * speed; }
-        if (keys.s) { camera.position.x -= fx * speed; camera.position.z -= fz * speed; }
-        if (keys.a) { camera.position.x -= rx * speed; camera.position.z -= rz * speed; }
-        if (keys.d) { camera.position.x += rx * speed; camera.position.z += rz * speed; }
-      }
-      if (state.gyroEnabled && gyroReady) camera.quaternion.slerp(deviceQuat, 0.35);
-      else camera.rotation.set(state.pitch, state.yaw, 0);
-      camera.updateMatrixWorld();
-
-      // 3. Hand Rigs
-      for (let h = 0; h < 2; h++) updateHandRig(h, currentLandmarks[h] || null, now);
-      if (kbOpen && kbFlashKey && now >= kbFlashUntil) { kbFlashKey = null; redrawKeyboard(); }
-
-      // 4. Optional Depth Orb animation & shadow
-      if (state.showDepthOrb && depthOrb) {
-        depthOrb.rotation.y += dt * 0.6;
-        depthOrbShadow.position.set(depthOrb.position.x, -1.64, depthOrb.position.z);
-        const st = depthOrbStem.geometry.attributes.position.array;
-        st[0] = depthOrb.position.x; st[1] = -1.64; st[2] = depthOrb.position.z;
-        st[3] = depthOrb.position.x; st[4] = depthOrb.position.y; st[5] = depthOrb.position.z;
-        depthOrbStem.geometry.attributes.position.needsUpdate = true;
-      }
-
-      if (particles) { particles.visible = state.envMode !== 'ar'; if (particles.visible) particles.rotation.y += dt * 0.02; }
-
-      // 5. Render (Mono or 2-Eye Stereo SBS)
-      const w = renderer.domElement.clientWidth || window.innerWidth;
-      const h = renderer.domElement.clientHeight || window.innerHeight;
-      if (state.stereoMode) {
-        const hw = Math.floor(w / 2);
-        stereoCam.update(camera);
-        renderer.setScissorTest(true);
-        renderer.setScissor(0, 0, hw, h); renderer.setViewport(0, 0, hw, h);
-        renderer.render(scene, stereoCam.cameraL);
-        renderer.setScissor(hw, 0, w - hw, h); renderer.setViewport(hw, 0, w - hw, h);
-        renderer.render(scene, stereoCam.cameraR);
-        renderer.setScissorTest(false);
+        euler.set(beta, alpha, -gamma, "YXZ");
+        camera.quaternion.setFromEuler(euler);
+        camera.quaternion.multiply(q1);
+        camera.quaternion.multiply(q0.setFromAxisAngle(zee, -state.screenAngle));
       } else {
-        renderer.setViewport(0, 0, w, h);
-        renderer.render(scene, camera);
-      }
-
-      // 6. FPS & 1s clock/pomodoro tick inside the 3D window
-      frameCount++;
-      if (now - fpsTs >= 1500) {
-        const nextFps = Math.round((frameCount * 1000) / (now - fpsTs));
-        frameCount = 0;
-        fpsTs = now;
-        if (nextFps !== state.fps) {
-          state.fps = nextFps;
-          if (state.activeApp !== 'clock') redrawWindow();
-        }
-      }
-      if (now - lastWinTick >= 1000) {
-        lastWinTick = now;
-        if (state.activeApp === 'clock') redrawWindow();
+        // Fallback cho PC (kéo chuột) hoặc ĐT không có cảm biến
+        euler.set(state.pcPitch, state.pcYaw, 0, "YXZ");
+        camera.quaternion.setFromEuler(euler);
       }
     }
 
-    function onResize() {
-      const w = window.innerWidth, h = window.innerHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    }
-
-    function enterWorkspace() {
-      el.introOverlay.classList.add('hidden');
-      el.btnRecenterCorner.classList.remove('hidden');
-      if (el.btnSettingsCorner) el.btnSettingsCorner.classList.remove('hidden');
-      if (state.isMobile) enableGyro();
-      redrawDock();
-      redrawWindow();
-    }
-
-    function detectIsMobile() {
-      const ua = navigator.userAgent || '';
-      return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 920);
-    }
-
-    el.btnStartCam.addEventListener('click', () => {
-      if (state.isMobile) enableGyro();
-      startCamera();
+    // Kéo chuột / chạm trên PC (hoặc khi ĐT không có Gyro)
+    const glCanvas = $("gl");
+    glCanvas.addEventListener("pointerdown", (e) => {
+      state.dragging = true;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
     });
-    el.btnStartDemo.addEventListener('click', () => {
-      ensureAudio();
-      enterWorkspace();
-      showToast('Chạm nút trên Dock/Cửa sổ 3D để dùng ngay');
+    window.addEventListener("pointermove", (e) => {
+      if (!state.dragging || (isMobile && state.gyroActive)) return;
+      const dx = e.clientX - state.lastX;
+      const dy = e.clientY - state.lastY;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+      state.pcYaw -= dx * 0.005;
+      state.pcPitch = THREE.MathUtils.clamp(state.pcPitch - dy * 0.005, -1.35, 1.35);
     });
-    el.btnRecenterCorner.addEventListener('click', recenterUI);
-    if (el.btnSettingsCorner) {
-      el.btnSettingsCorner.addEventListener('click', () => {
-        state.activeApp = state.activeApp === 'settings' ? 'home' : 'settings';
-        recenterUI();
-        redrawWindow();
+    window.addEventListener("pointerup", () => { state.dragging = false; });
+
+    // --- 5. Camera & MediaPipe HandLandmarker ---
+    async function initLandmarker() {
+      if (state.landmarker) return;
+      setStatus("Tải model AI...", "warn");
+      const vision = await FilesetResolver.forVisionTasks(WASM_URL);
+      const make = (delegate) => HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: MODEL_URL, delegate },
+        runningMode: "VIDEO",
+        numHands: state.numHands,
+        minHandDetectionConfidence: 0.5,
+        minHandPresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5
       });
+
+      try {
+        state.landmarker = await make("GPU");
+        ui.delegate.textContent = "GPU";
+      } catch (e) {
+        console.warn("Chuyển sang CPU WASM:", e);
+        state.landmarker = await make("CPU");
+        ui.delegate.textContent = "CPU";
+      }
     }
 
-    window.addEventListener('load', () => {
-      state.isMobile = detectIsMobile();
-      if (state.isMobile) {
-        state.facingMode = 'environment';
-        state.mirror = false;
-        el.camBg.classList.remove('mirrored');
+    function stopCamera() {
+      if (state.stream) {
+        for (const t of state.stream.getTracks()) t.stop();
+        state.stream = null;
       }
-      initThree();
-      prevTs = performance.now();
-      fpsTs = prevTs;
-      requestAnimationFrame(loop);
+      video.srcObject = null;
+    }
+
+    async function startCamera() {
+      stopCamera();
+      const constraints = {
+        video: {
+          facingMode: { ideal: state.facingMode },
+          width: { ideal: 320 },
+          height: { ideal: 240 }
+        },
+        audio: false
+      };
+      state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = state.stream;
+      await video.play();
+      const vw = video.videoWidth || 320;
+      const vh = video.videoHeight || 240;
+      const label = state.facingMode === "environment" ? "Sau" : "Trước";
+      ui.camInfo.textContent = `${label} ${vw}×${vh}`;
+      state.lastVideoTime = -1;
+      updateFacingUI();
+    }
+
+    function updateHands(rawHands) {
+      const a = 0.42; // Lerp làm mượt
+      const isMirrored = state.facingMode !== "environment";
+      let gestureText = "-";
+
+      for (let h = 0; h < MAX_HANDS; h++) {
+        const vis = handVisuals[h];
+        const src = rawHands[h];
+        if (!src) {
+          vis.group.visible = false;
+          state.smoothHands[h] = null;
+          continue;
+        }
+
+        // Lọc rung Lerp
+        let sm = state.smoothHands[h];
+        if (!sm) {
+          sm = src.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+          state.smoothHands[h] = sm;
+        } else {
+          for (let i = 0; i < 21; i++) {
+            sm[i].x += (src[i].x - sm[i].x) * a;
+            sm[i].y += (src[i].y - sm[i].y) * a;
+            sm[i].z += (src[i].z - sm[i].z) * a;
+          }
+        }
+
+        // Nhận diện Pinch chuẩn hóa theo kích thước bàn tay
+        const palm = Math.hypot(sm[0].x - sm[9].x, sm[0].y - sm[9].y) || 0.001;
+        const pinchRatio = Math.hypot(sm[4].x - sm[8].x, sm[4].y - sm[8].y) / palm;
+        const isPinch = pinchRatio < 0.35;
+        if (h === 0) {
+          gestureText = `${isPinch ? "PINCH" : "OPEN"} (${pinchRatio.toFixed(2)})`;
+          targetCubeMat.color.setHex(isPinch ? 0xf78166 : 0x3fb950);
+        }
+
+        // Map 21 điểm 2D+depth sang không gian 3D trước mặt camera VR
+        vis.lineMat.color.setHex(isPinch ? 0x3fb950 : 0x58a6ff);
+        for (let i = 0; i < 21; i++) {
+          const nx = isMirrored ? (0.5 - sm[i].x) : (sm[i].x - 0.5);
+          const ny = 0.5 - sm[i].y;
+          const x = nx * 0.9;
+          const y = ny * 0.68;
+          const z = -0.65 - sm[i].z * 0.9;
+          vis.ptsPos[i * 3] = x;
+          vis.ptsPos[i * 3 + 1] = y;
+          vis.ptsPos[i * 3 + 2] = z;
+        }
+        vis.ptsGeo.attributes.position.needsUpdate = true;
+
+        for (let b = 0; b < BONES.length; b++) {
+          const [i, j] = BONES[b];
+          const off = b * 6;
+          vis.linePos[off]     = vis.ptsPos[i * 3];
+          vis.linePos[off + 1] = vis.ptsPos[i * 3 + 1];
+          vis.linePos[off + 2] = vis.ptsPos[i * 3 + 2];
+          vis.linePos[off + 3] = vis.ptsPos[j * 3];
+          vis.linePos[off + 4] = vis.ptsPos[j * 3 + 1];
+          vis.linePos[off + 5] = vis.ptsPos[j * 3 + 2];
+        }
+        vis.lineGeo.attributes.position.needsUpdate = true;
+        vis.group.visible = true;
+      }
+
+      ui.gesture.textContent = gestureText;
+    }
+
+    // --- 6. Vòng lặp render VR (60+ FPS tách nhịp AI) ---
+    function animate(now) {
+      if (state.running) {
+        if (video.readyState >= 2 && video.currentTime !== state.lastVideoTime) {
+          state.lastVideoTime = video.currentTime;
+          const res = state.landmarker.detectForVideo(video, now);
+          state.rawHands = res.landmarks || [];
+          state.aiCount++;
+        }
+        updateHands(state.rawHands);
+      }
+
+      targetCube.rotation.y = now * 0.0007;
+      updateCameraRotation();
+      renderer.render(scene, camera);
+      state.renderCount++;
+
+      const elapsed = now - state.lastStatTime;
+      if (elapsed >= 500) {
+        const rfps = Math.round((state.renderCount * 1000) / elapsed);
+        const afps = Math.round((state.aiCount * 1000) / elapsed);
+        ui.fps.textContent = `${rfps} / ${afps}`;
+        state.renderCount = 0;
+        state.aiCount = 0;
+        state.lastStatTime = now;
+      }
+
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+
+    // --- 7. Sự kiện nút bấm ---
+    ui.btnStart.onclick = async () => {
+      if (state.running) {
+        state.running = false;
+        stopCamera();
+        state.rawHands = [];
+        for (const v of handVisuals) v.group.visible = false;
+        ui.gesture.textContent = "-";
+        ui.btnStart.textContent = "Bắt đầu VR";
+        ui.btnStart.classList.add("primary");
+        setStatus("Đã dừng", "val");
+        return;
+      }
+
+      try {
+        ui.btnStart.disabled = true;
+        await enableSensors();
+        await initLandmarker();
+        await startCamera();
+        state.running = true;
+        ui.btnStart.textContent = "Dừng VR";
+        ui.btnStart.classList.remove("primary");
+        setStatus("Đang chạy", "ok");
+      } catch (err) {
+        console.error(err);
+        setStatus("Lỗi mở cam/AI", "err");
+      } finally {
+        ui.btnStart.disabled = false;
+      }
+    };
+
+    ui.btnFacing.onclick = async () => {
+      state.facingMode = state.facingMode === "environment" ? "user" : "environment";
+      updateFacingUI();
+      if (state.running) {
+        try { await startCamera(); } catch (e) { console.warn(e); }
+      }
+    };
+
+    ui.btnCenter.onclick = () => {
+      if (isMobile && state.gyroActive) {
+        state.yawOffset = THREE.MathUtils.degToRad(state.devOrient.alpha);
+      } else {
+        state.pcYaw = 0;
+        state.pcPitch = 0;
+      }
+    };
+
+    ui.btnHands.onclick = async () => {
+      state.numHands = state.numHands === 1 ? 2 : 1;
+      ui.btnHands.textContent = `Tay: ${state.numHands}`;
+      if (state.landmarker) {
+        await state.landmarker.setOptions({ numHands: state.numHands });
+      }
+    };
+
+    ui.btnPip.onclick = () => {
+      state.showPip = !state.showPip;
+      video.classList.toggle("hidden", !state.showPip);
+      ui.btnPip.classList.toggle("active", state.showPip);
+    };
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
     });
   </script>
 </body>
