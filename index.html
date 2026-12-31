@@ -1597,7 +1597,7 @@
         camera.position.lerp(teleportTarget, 0.08);
         if (camera.position.distanceTo(teleportTarget) < 0.05) teleporting = false;
       }
-      if (state.gyroEnabled && gyroReady) camera.quaternion.copy(deviceQuat);
+      if (state.gyroEnabled && gyroReady) camera.quaternion.slerp(deviceQuat, 0.35);
       else camera.rotation.set(state.pitch, state.yaw, 0);
       updateFov();
       camera.updateMatrixWorld();
@@ -2028,6 +2028,7 @@
       state.yaw = heading + yawOffset;
       if (!gyroReady) {
         gyroReady = true;
+        camera.quaternion.copy(deviceQuat);
         clearTimeout(gyroWatchdog);
         el.btnGyro.classList.add('active');
         el.lblGyro.textContent = '360°: Con quay';
@@ -2066,15 +2067,22 @@
         state.gyroEnabled = true;
         el.btnGyro.classList.add('active');
         el.lblGyro.textContent = '360°: Đang chờ...';
+        // Use ONLY ONE sensor source (listening to both causes 1-2s jumping/fighting on Android Chrome!)
         window.addEventListener('deviceorientation', onDeviceOrientation);
-        window.addEventListener('deviceorientationabsolute', onDeviceOrientation);
 
         clearTimeout(gyroWatchdog);
         gyroWatchdog = setTimeout(() => {
           if (state.gyroEnabled && !gyroReady) {
-            disableGyro('Không nhận được dữ liệu cảm biến (có thể do trình duyệt/iframe chặn) — đã chuyển về Kéo');
+            // Fallback to absolute only if relative deviceorientation never fired
+            window.removeEventListener('deviceorientation', onDeviceOrientation);
+            window.addEventListener('deviceorientationabsolute', onDeviceOrientation);
+            gyroWatchdog = setTimeout(() => {
+              if (state.gyroEnabled && !gyroReady) {
+                disableGyro('Không nhận được dữ liệu cảm biến (có thể do trình duyệt/iframe chặn) — đã chuyển về Kéo');
+              }
+            }, 1500);
           }
-        }, 2500);
+        }, 900);
       } catch (err) {
         disableGyro('Không bật được cảm biến con quay — dùng kéo màn hình');
       }
