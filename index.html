@@ -172,8 +172,12 @@
     <!-- Settings drawer (compact, toggleable) -->
     <div id="settings-panel" class="hidden glass rounded-2xl p-3 text-xs flex-col gap-2.5 shadow-2xl">
       <label class="flex items-center justify-between gap-2">
+        <span class="text-slate-300 font-medium">VR ⇄ Thực tế (<span id="lbl-pt">0%</span>)</span>
+        <input id="rng-passthrough" type="range" min="0" max="100" value="0" class="w-24" />
+      </label>
+      <label class="flex items-center justify-between gap-2">
         <span class="text-slate-300 font-medium">Khớp AR (FOV)</span>
-        <input id="rng-fov" type="range" min="50" max="90" value="67" class="w-28" />
+        <input id="rng-fov" type="range" min="50" max="90" value="67" class="w-24" />
       </label>
       <div class="flex items-center justify-between gap-2">
         <span class="text-slate-300 font-medium">Số tay</span>
@@ -304,6 +308,9 @@
     </div>
   </div>
 
+  <!-- Stereo SBS Center Divider -->
+  <div id="stereo-divider" class="hidden fixed top-0 bottom-0 left-1/2 -translate-x-1/2 w-[2px] bg-slate-950/90 z-10 pointer-events-none"></div>
+
   <!-- Toast Notification -->
   <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 transition-opacity duration-200">
     <div class="glass rounded-full px-4 py-1.5 text-xs font-medium text-sky-200 shadow-xl border border-sky-400/30"></div>
@@ -341,11 +348,20 @@
         <span id="lbl-skeleton">Khung xương: BẬT</span>
       </button>
 
-      <button id="btn-toggle-mode" class="glass-btn rounded-xl px-3 py-2 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap">
+      <button id="btn-toggle-mode" class="glass-btn rounded-xl px-3 py-2 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap" title="Chuyển nhanh VR / Passthrough">
         <svg class="w-4 h-4 text-indigo-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9" />
         </svg>
         <span id="lbl-mode">Nền: VR</span>
+      </button>
+
+      <button id="btn-stereo" class="glass-btn rounded-xl px-3 py-2 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap" title="Chia đôi 2 mắt đeo kính VR">
+        <svg class="w-4 h-4 text-fuchsia-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M2 10a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-4.5a1.5 1.5 0 01-1.34-.83l-.72-1.44a1.5 1.5 0 00-2.68 0l-.72 1.44A1.5 1.5 0 018.5 17H4a2 2 0 01-2-2v-5z" />
+          <circle cx="7.5" cy="12.5" r="1.5" />
+          <circle cx="16.5" cy="12.5" r="1.5" />
+        </svg>
+        <span id="lbl-stereo">2 mắt: Tắt</span>
       </button>
 
       <button id="btn-reset" class="glass-btn rounded-xl px-3 py-2 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap" title="Đặt lại các vật thể 3D">
@@ -398,6 +414,8 @@
     const state = {
       showSkeleton: true,
       arMode: false,
+      passthrough: 0,
+      stereoMode: false,
       mirror: true,
       showPip: true,
       maxHands: 1,
@@ -464,6 +482,10 @@
       lblCam: document.getElementById('lbl-cam'),
       lblSkeleton: document.getElementById('lbl-skeleton'),
       lblMode: document.getElementById('lbl-mode'),
+      btnStereo: document.getElementById('btn-stereo'),
+      lblStereo: document.getElementById('lbl-stereo'),
+      rngPassthrough: document.getElementById('rng-passthrough'),
+      lblPt: document.getElementById('lbl-pt'),
       btnStartCam: document.getElementById('btn-start-cam'),
       btnDemoMode: document.getElementById('btn-demo-mode'),
       btnToggleCam: document.getElementById('btn-toggle-cam'),
@@ -498,6 +520,13 @@
       el.toast.style.opacity = '1';
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { el.toast.style.opacity = '0'; }, 1800);
+    }
+    function showDepthPill(distMeters) {
+      const zone = distMeters < 2.0 ? 'GẦN' : (distMeters < 4.2 ? 'VỪA' : 'XA');
+      el.toast.firstElementChild.textContent = `Độ sâu: ${distMeters.toFixed(2)} m (${zone})`;
+      el.toast.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.toast.style.opacity = '0'; }, 700);
     }
 
     // =========================================================================
@@ -553,6 +582,8 @@
       camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.08, 45);
       camera.position.set(0, 0.15, 0);
       camera.rotation.order = 'YXZ';
+      window.__stereoCam = new THREE.StereoCamera();
+      window.__stereoCam.eyeSep = 0.064;
 
       renderer = new THREE.WebGLRenderer({
         antialias: true,
@@ -607,7 +638,9 @@
           }
         `
       });
-      scene.add(new THREE.Mesh(skyGeo, skyMat));
+      const skyDome = new THREE.Mesh(skyGeo, skyMat);
+      skyDome.name = 'vr-sky';
+      scene.add(skyDome);
 
       // 2. Spatial Observation Deck Floor (matte disc + crisp subtle grid)
       const deckGeo = new THREE.CircleGeometry(9.5, 48);
@@ -680,6 +713,7 @@
         new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.55 })
       );
       pedBase.position.set(0, -1.59, -3.1);
+      pedBase.name = 'ar-hide';
       scene.add(pedBase);
 
       const pedCol = new THREE.Mesh(
@@ -687,6 +721,7 @@
         new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.65 })
       );
       pedCol.position.set(0, -1.02, -3.1);
+      pedCol.name = 'ar-hide';
       scene.add(pedCol);
 
       const pedTop = new THREE.Mesh(
@@ -694,6 +729,7 @@
         new THREE.MeshStandardMaterial({ color: 0x16243d, roughness: 0.28, metalness: 0.45, transparent: true, opacity: 0.88 })
       );
       pedTop.position.set(0, -0.46, -3.1);
+      pedTop.name = 'ar-hide';
       scene.add(pedTop);
 
       // Sleek floating VisionOS-style glass window frame behind the pedestal
@@ -702,12 +738,14 @@
         new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.08, side: THREE.DoubleSide })
       );
       winFrame.position.set(0, 0.82, -4.35);
+      winFrame.name = 'ar-hide';
       scene.add(winFrame);
       const winBorder = new THREE.LineSegments(
         new THREE.EdgesGeometry(new THREE.PlaneGeometry(2.62, 1.27)),
         new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.48 })
       );
       winBorder.position.copy(winFrame.position);
+      winBorder.name = 'ar-hide';
       scene.add(winBorder);
 
       // Expose sky dome & deck reference for AR passthrough hide/show
@@ -728,7 +766,9 @@
       scene.add(particles);
 
       // Mọi thứ đã thêm tới đây (trừ đèn) là phòng ảo -> ẩn khi AR
-      envObjects = scene.children.filter(o => !o.isLight && o !== particles);
+      // Keep spatial grid, rings, arches & pedestal visible in AR for true VR depth perception;
+      // only hide the opaque sky dome & solid floor disc in AR mode!
+      envObjects = scene.children.filter(o => o.name === 'vr-sky' || o.name === 'vr-floor' || o.name === 'ar-hide');
 
       // Interactive Spatial Objects
       createInteractables();
@@ -1183,18 +1223,24 @@
     }
 
     function updateArVisibility() {
-      const showEnv = !(state.arMode && state.camRunning);
+      const pt = state.camRunning ? state.passthrough : 0; // 0 = pure VR, 1 = pure camera passthrough
+      const showCamBg = pt > 0.01 && state.camRunning;
+      const showEnv = pt < 0.85;
       envObjects.forEach(o => { o.visible = showEnv; });
-      if (!showEnv) {
-        el.camBg.classList.add('visible');
+
+      el.camBg.style.opacity = showCamBg ? pt.toFixed(2) : '0';
+      el.camBg.classList.toggle('visible', showCamBg);
+
+      if (showCamBg) {
         scene.background = null;
-        scene.fog = null;
+        scene.fog = pt < 0.35 ? new THREE.FogExp2(0x0b152c, 0.042 * (1 - pt)) : null;
+        // Keep translucent VR depth grid visible over AR camera for clear 3D perspective & depth!
+        gridHelper.material.opacity = 0.38;
         if (state.isMobile) {
           el.pipWrap.style.opacity = '0';
           el.pipWrap.style.pointerEvents = 'none';
         }
       } else {
-        el.camBg.classList.remove('visible');
         scene.background = new THREE.Color(0x091124);
         scene.fog = new THREE.FogExp2(0x0b152c, 0.042);
         gridHelper.material.opacity = 0.28;
@@ -1238,8 +1284,8 @@
       const ndcX = sx * 2 - 1;
       const ndcY = -(sy * 2 - 1);
 
-      // Distance in front of the camera (2.25m nominal, push closer/farther via depthOffset)
-      const dist = THREE.MathUtils.clamp(2.35 - depthOffset * 0.85, 0.9, 4.6);
+      // Unified deep 3D Z range matching pointer drag (0.75m - 6.5m)
+      const dist = THREE.MathUtils.clamp(2.55 - depthOffset * 1.05, 0.75, 6.5);
       const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) * dist;
       const halfW = halfH * camera.aspect;
 
@@ -1283,8 +1329,8 @@
       const dyP = landmarks[9].y - landmarks[0].y;
       const normPalm = Math.hypot(dxP, dyP) || 0.16;
 
-      // Expanded dynamic Z depth from real hand distance (push closer = pull forward, pull back = push deep)
-      const palmZShift = THREE.MathUtils.clamp((normPalm - 0.17) * 9.5, -1.9, 1.85);
+      // Deep dynamic Z depth from real hand size (push hand away -> up to 6.5m deep, bring close -> 0.75m near)
+      const palmZShift = THREE.MathUtils.clamp((normPalm - 0.17) * 14.5, -4.0, 2.0);
       rig.palmZ = rig.initialized ? (rig.palmZ * 0.65 + palmZShift * 0.35) : palmZShift;
 
       for (let i = 0; i < 21; i++) {
@@ -1388,7 +1434,7 @@
         tPos[3] = tetherTarget.mesh.position.x; tPos[4] = tetherTarget.mesh.position.y; tPos[5] = tetherTarget.mesh.position.z;
         rig.tetherLine.geometry.attributes.position.needsUpdate = true;
         const tDist = tetherTarget.mesh.position.distanceTo(camera.position);
-        const depthCol = tDist < 1.8 ? 0xfbbf24 : (tDist < 3.4 ? 0x34d399 : 0x818cf8);
+        const depthCol = tDist < 2.0 ? 0xfbbf24 : (tDist < 4.2 ? 0x34d399 : 0x818cf8);
         rig.tetherLine.material.color.setHex(rig.grabbedItem ? depthCol : 0x38bdf8);
         rig.tetherLine.material.opacity = rig.grabbedItem ? 0.88 : 0.45;
         rig.tetherLine.visible = true;
@@ -1421,6 +1467,7 @@
       if (rig.grabbedItem) {
         tmpV2.addVectors(rig.pinchWorld, rig.grabOffset);
         rig.grabbedItem.mesh.position.lerp(tmpV2, 0.42);
+        showDepthPill(rig.grabbedItem.mesh.position.distanceTo(camera.position));
         // Subtle 3D rotation driven by hand palm vector (wrist 0 -> middle MCP 9)
         const tiltZ = (rig.smoothPos[9].x - rig.smoothPos[0].x) * 1.4;
         const tiltX = (rig.smoothPos[9].z - rig.smoothPos[0].z) * 1.6;
@@ -1466,7 +1513,7 @@
     // =========================================================================
     const pointer = {
       active: false, down: false, looking: false,
-      lastX: 0, lastY: 0, grabDist: 2.6,
+      lastX: 0, lastY: 0, grabDist: 2.6, baseGrabDist: 2.6, grabStartY: 0,
       ndcX: 0, ndcY: 0, world: new THREE.Vector3(), grabbed: null
     };
     const raycaster = new THREE.Raycaster();
@@ -1497,7 +1544,9 @@
         const hitItem = interactables.find(it => it.mesh === hits[0].object);
         if (hitItem) {
           pointer.grabbed = hitItem;
-          pointer.grabDist = hits[0].distance;
+          pointer.grabDist = THREE.MathUtils.clamp(hits[0].distance, 0.9, 6.2);
+          pointer.baseGrabDist = pointer.grabDist;
+          pointer.grabStartY = e.clientY;
           hitItem.grabbedBy = 99;
           hitItem.vel.set(0, 0, 0);
           hitItem.mesh.material.emissiveIntensity = 0.65;
@@ -1514,7 +1563,11 @@
     window.addEventListener('pointermove', (e) => {
       if (!pointer.down) return;
       if (pointer.grabbed) {
+        // Dragging higher pushes the object deeper away in 3D; dragging lower pulls it closer!
+        const dyNorm = (pointer.grabStartY - e.clientY) / Math.max(240, window.innerHeight * 0.55);
+        pointer.grabDist = THREE.MathUtils.clamp(pointer.baseGrabDist + dyNorm * 5.2, 0.75, 6.5);
         updatePointerRay(e.clientX, e.clientY, pointer.grabDist);
+        showDepthPill(pointer.grabDist);
       } else if (pointer.looking && !state.gyroEnabled) {
         const dx = e.clientX - pointer.lastX;
         const dy = e.clientY - pointer.lastY;
@@ -1684,8 +1737,26 @@
       }
       particles.rotation.y += dt * 0.03;
 
-      // 4. Render 3D Scene
-      renderer.render(scene, camera);
+      // 4. Render 3D Scene (Mono or True Stereoscopic 2-Eye SBS VR)
+      if (state.stereoMode && window.__stereoCam) {
+        const w = renderer.domElement.clientWidth || window.innerWidth;
+        const h = renderer.domElement.clientHeight || window.innerHeight;
+        const halfW = Math.floor(w / 2);
+        window.__stereoCam.update(camera);
+        renderer.setScissorTest(true);
+        renderer.setScissor(0, 0, halfW, h);
+        renderer.setViewport(0, 0, halfW, h);
+        renderer.render(scene, window.__stereoCam.cameraL);
+        renderer.setScissor(halfW, 0, w - halfW, h);
+        renderer.setViewport(halfW, 0, w - halfW, h);
+        renderer.render(scene, window.__stereoCam.cameraR);
+        renderer.setScissorTest(false);
+      } else {
+        const w = renderer.domElement.clientWidth || window.innerWidth;
+        const h = renderer.domElement.clientHeight || window.innerHeight;
+        renderer.setViewport(0, 0, w, h);
+        renderer.render(scene, camera);
+      }
 
       // 5. Update FPS & Telemetry HUD (~4x/sec for zero DOM thrash)
       frameCount++;
@@ -1761,17 +1832,39 @@
 
     el.btnToggleSkeleton.addEventListener('click', toggleSkeleton);
 
-    el.btnToggleMode.addEventListener('click', () => {
-      state.arMode = !state.arMode;
-      el.lblMode.textContent = `Nền: ${state.arMode ? 'AR' : 'VR'}`;
-      el.btnToggleMode.classList.toggle('active', state.arMode);
+    function syncPassthroughUI() {
+      const pct = Math.round(state.passthrough * 100);
+      el.rngPassthrough.value = String(pct);
+      el.lblPt.textContent = `${pct}%`;
+      state.arMode = state.passthrough >= 0.5;
+      el.lblMode.textContent = pct === 0 ? 'Nền: VR' : (pct >= 95 ? 'Nền: AR' : `Pha: ${pct}%`);
+      el.btnToggleMode.classList.toggle('active', state.passthrough > 0);
       updateArVisibility();
-      if (state.arMode && !state.camRunning) {
-        showToast('Bật camera để xem nền AR');
+    }
+
+    el.btnToggleMode.addEventListener('click', () => {
+      state.passthrough = state.passthrough > 0.05 ? 0 : 1;
+      syncPassthroughUI();
+      if (state.passthrough > 0 && !state.camRunning) {
+        showToast('Bật camera để xem xuyên thấu thực tế');
       } else {
-        showToast(state.arMode ? 'Chế độ AR (Camera xuyên thấu)' : 'Chế độ VR (Không gian tối)');
+        showToast(state.passthrough === 0 ? 'Không gian VR thuần' : 'Xuyên thấu thực tế (Passthrough)');
       }
       playTone(440, 0.06, 'triangle', 0.05);
+    });
+
+    el.rngPassthrough.addEventListener('input', (e) => {
+      state.passthrough = (+e.target.value) / 100;
+      syncPassthroughUI();
+    });
+
+    el.btnStereo.addEventListener('click', () => {
+      state.stereoMode = !state.stereoMode;
+      el.btnStereo.classList.toggle('active', state.stereoMode);
+      el.lblStereo.textContent = state.stereoMode ? '2 mắt: BẬT' : '2 mắt: Tắt';
+      document.getElementById('stereo-divider').classList.toggle('hidden', !state.stereoMode);
+      playTone(state.stereoMode ? 600 : 380, 0.07, 'triangle', 0.06);
+      showToast(state.stereoMode ? 'Chế độ 2 mắt VR — bỏ máy vào kính để xem 3D nổi' : 'Đã về màn hình 1 mắt');
     });
 
     el.btnReset.addEventListener('click', () => {
@@ -1907,6 +2000,13 @@
 
     // Mouse wheel steps forward/backward in 3D space
     window.addEventListener('wheel', (e) => {
+      if (pointer.grabbed) {
+        pointer.grabDist = THREE.MathUtils.clamp(pointer.grabDist + (e.deltaY > 0 ? 0.45 : -0.45), 0.75, 6.5);
+        pointer.baseGrabDist = pointer.grabDist;
+        updatePointerRay(e.clientX, e.clientY, pointer.grabDist);
+        showDepthPill(pointer.grabDist);
+        return;
+      }
       const dir = new THREE.Vector3(0, 0, e.deltaY > 0 ? 1 : -1).applyAxisAngle(UP, state.yaw);
       camera.position.addScaledVector(dir, 0.35);
       const r = Math.hypot(camera.position.x, camera.position.z);
@@ -2161,6 +2261,9 @@
         state.facingMode = 'environment';
         state.mirror = false;
         state.arMode = true;
+        state.passthrough = 1;
+        el.rngPassthrough.value = '100';
+        el.lblPt.textContent = '100%';
         el.lblFlip.textContent = 'Cam: Sau';
         el.pipCamLbl.textContent = 'CAM SAU';
         el.lblMode.textContent = 'Nền: AR';
