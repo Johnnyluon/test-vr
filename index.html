@@ -16,6 +16,7 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background: #060913;
       color: #f1f5f9;
@@ -363,6 +364,15 @@
         </svg>
       </button>
 
+      <button id="btn-fullscreen" class="glass-btn rounded-xl px-2.5 py-2 text-xs font-medium flex items-center justify-center" title="Toàn màn hình">
+        <svg id="icon-fs-enter" class="w-4 h-4 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-5h-4m4 0v4m0-4l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5h-4m4 0v-4m0 4l-5-5" />
+        </svg>
+        <svg id="icon-fs-exit" class="w-4 h-4 hidden text-emerald-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 9L4 4m0 0v4m0-4h4m7 5l5-5m0 0v4m0-4h-4M9 15l-5 5m0 0v-4m0 4h4m7-5l5 5m0 0v-4m0 4h-4" />
+        </svg>
+      </button>
+
       <button id="btn-settings" class="glass-btn rounded-xl px-2.5 py-2 text-xs font-medium flex items-center justify-center" title="Tùy chỉnh hiệu năng">
         <svg class="w-4 h-4 text-slate-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -461,6 +471,9 @@
       btnToggleMode: document.getElementById('btn-toggle-mode'),
       btnReset: document.getElementById('btn-reset'),
       btnAudio: document.getElementById('btn-audio'),
+      btnFullscreen: document.getElementById('btn-fullscreen'),
+      iconFsEnter: document.getElementById('icon-fs-enter'),
+      iconFsExit: document.getElementById('icon-fs-exit'),
       btnSettings: document.getElementById('btn-settings'),
       btnHand1: document.getElementById('btn-hand-1'),
       btnHand2: document.getElementById('btn-hand-2'),
@@ -1105,6 +1118,7 @@
 
         el.pipEmpty.classList.add('hidden');
         state.camRunning = true;
+        checkMultiCameras();
         state.demoMode = false;
         el.lblCam.textContent = 'Tắt Cam';
         el.btnToggleCam.classList.add('active');
@@ -1373,8 +1387,10 @@
         tPos[0] = rig.pinchWorld.x; tPos[1] = rig.pinchWorld.y; tPos[2] = rig.pinchWorld.z;
         tPos[3] = tetherTarget.mesh.position.x; tPos[4] = tetherTarget.mesh.position.y; tPos[5] = tetherTarget.mesh.position.z;
         rig.tetherLine.geometry.attributes.position.needsUpdate = true;
-        rig.tetherLine.material.color.setHex(rig.grabbedItem ? 0x34d399 : 0x38bdf8);
-        rig.tetherLine.material.opacity = rig.grabbedItem ? 0.8 : 0.42;
+        const tDist = tetherTarget.mesh.position.distanceTo(camera.position);
+        const depthCol = tDist < 1.8 ? 0xfbbf24 : (tDist < 3.4 ? 0x34d399 : 0x818cf8);
+        rig.tetherLine.material.color.setHex(rig.grabbedItem ? depthCol : 0x38bdf8);
+        rig.tetherLine.material.opacity = rig.grabbedItem ? 0.88 : 0.45;
         rig.tetherLine.visible = true;
         if (!rig.grabbedItem && nearestD < 1.15) tetherTarget.hovered = true;
       } else {
@@ -1653,10 +1669,12 @@
 
         // Sync floor shadow disc & vertical depth line directly below object
         const heightAboveFloor = Math.max(0.05, it.mesh.position.y + 1.64);
-        const sScale = THREE.MathUtils.clamp(1.25 - heightAboveFloor * 0.16, 0.45, 1.25);
+        const camDistObj = it.mesh.position.distanceTo(camera.position);
+        const sScale = THREE.MathUtils.clamp(1.32 - heightAboveFloor * 0.15, 0.45, 1.35);
         it.shadow.position.set(it.mesh.position.x, -1.64, it.mesh.position.z);
         it.shadow.scale.setScalar(sScale);
-        it.shadow.material.opacity = it.grabbedBy !== -1 ? 0.55 : THREE.MathUtils.clamp(0.45 - heightAboveFloor * 0.09, 0.12, 0.42);
+        const depthFade = THREE.MathUtils.clamp(1.15 - camDistObj * 0.12, 0.35, 1.0);
+        it.shadow.material.opacity = (it.grabbedBy !== -1 ? 0.65 : THREE.MathUtils.clamp(0.48 - heightAboveFloor * 0.09, 0.14, 0.45)) * depthFade;
 
         const st = it.stem.geometry.attributes.position.array;
         st[0] = it.mesh.position.x; st[1] = -1.64; st[2] = it.mesh.position.z;
@@ -2092,6 +2110,46 @@
       if (!state.gyroEnabled) { enableGyro(); return; }
       disableGyro('Xoay 360° bằng thao tác kéo màn hình');
     });
+
+    // Fullscreen Toggle (mobile & desktop friendly)
+    function updateFsIcon() {
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      el.btnFullscreen.classList.toggle('active', isFs);
+      el.iconFsEnter.classList.toggle('hidden', isFs);
+      el.iconFsExit.classList.toggle('hidden', !isFs);
+    }
+    el.btnFullscreen.addEventListener('click', async () => {
+      const docEl = document.documentElement;
+      const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      try {
+        if (!isFs) {
+          if (docEl.requestFullscreen) await docEl.requestFullscreen({ navigationUI: 'hide' });
+          else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+          else showToast('Trình duyệt này chưa hỗ trợ toàn màn hình');
+        } else {
+          if (document.exitFullscreen) await document.exitFullscreen();
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        }
+      } catch (err) {
+        showToast('Không bật được toàn màn hình (thử Thêm vào màn hình chính)');
+      }
+      setTimeout(onResize, 150);
+    });
+    document.addEventListener('fullscreenchange', () => { updateFsIcon(); setTimeout(onResize, 120); });
+    document.addEventListener('webkitfullscreenchange', () => { updateFsIcon(); setTimeout(onResize, 120); });
+
+    // Stronger AR depth: show flip-cam button whenever browser detects >= 2 cameras
+    async function checkMultiCameras() {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cams = devs.filter(d => d.kind === 'videoinput');
+        if (cams.length >= 2) {
+          el.btnFlipCam.classList.remove('hidden');
+          el.btnFlipCam.classList.add('flex');
+        }
+      } catch (e) {}
+    }
 
     document.getElementById('rng-fov').addEventListener('input', (e) => { camFovLong = +e.target.value; });
 
